@@ -580,6 +580,93 @@ func (s *Storage) ProviderUsageReports(days int) ([]ProviderUsageReport, error) 
 	return reports, nil
 }
 
+func (s *Storage) querySessionRecords(days int) ([]rawSessionRecord, error) {
+	rows, err := s.db.Query(`
+		SELECT
+			rl.id, rl.created_at, rl.model, COALESCE(rl.provider, ''), rl.path,
+			rs.status_code, rs.duration_ms, COALESCE(rs.from_cache, 0),
+			COALESCE(ul.prompt_tokens, 0), COALESCE(ul.completion_tokens, 0),
+			COALESCE(ul.total_tokens, 0), COALESCE(ul.cached_tokens, 0),
+			COALESCE(rb.content, X''), COALESCE(rsb.content, X'')
+		FROM request_logs rl
+		JOIN response_logs rs ON rs.request_id = rl.id
+		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
+		LEFT JOIN request_bodies rb ON rb.request_id = rl.id
+		LEFT JOIN response_bodies rsb ON rsb.request_id = rl.id
+		WHERE rl.created_at >= (unixepoch('now', ?) * 1000)
+		ORDER BY rl.created_at ASC
+	`, fmt.Sprintf("-%d days", days))
+	if err != nil {
+		return nil, fmt.Errorf("query session records: %w", err)
+	}
+	defer rows.Close()
+
+	var records []rawSessionRecord
+	for rows.Next() {
+		var (
+			rec       rawSessionRecord
+			fromCache int
+		)
+		if err := rows.Scan(
+			&rec.ID, &rec.CreatedAt, &rec.Model, &rec.Provider, &rec.Path,
+			&rec.StatusCode, &rec.DurationMS, &fromCache,
+			&rec.PromptTokens, &rec.CompletionTokens,
+			&rec.TotalTokens, &rec.CachedTokens,
+			&rec.RequestBody, &rec.ResponseBody,
+		); err != nil {
+			return nil, fmt.Errorf("scan session record: %w", err)
+		}
+		rec.FromCache = fromCache != 0
+		records = append(records, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate session records: %w", err)
+	}
+	return records, nil
+}
+
+func (s *Storage) Sessions(days int) ([]SessionSummary, error) {
+	records, err := s.querySessionRecords(days)
+	if err != nil {
+		return nil, err
+	}
+	summaries, _ := buildSessions(records)
+	return summaries, nil
+}
+
+func (s *Storage) SessionDetail(sessionID string, days int) (*SessionDetail, error) {
+	records, err := s.querySessionRecords(days)
+	if err != nil {
+		return nil, err
+	}
+	summaries, compactedBySession := buildSessions(records)
+
+	var target *SessionSummary
+	for i := range summaries {
+		if summaries[i].ID == sessionID {
+			target = &summaries[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, sql.ErrNoRows
+	}
+
+	byID := make(map[string]rawSessionRecord, len(records))
+	for _, rec := range records {
+		byID[rec.ID] = rec
+	}
+
+	sessionRecords := make([]rawSessionRecord, 0, len(target.RequestIDs))
+	for _, id := range target.RequestIDs {
+		if rec, ok := byID[id]; ok {
+			sessionRecords = append(sessionRecords, rec)
+		}
+	}
+
+	return buildSessionDetail(sessionRecords, *target, compactedBySession[target.ID]), nil
+}
+
 func (s *Storage) Close() error {
 	s.stopping.Store(true)
 	close(s.closed)

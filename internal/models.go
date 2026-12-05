@@ -101,3 +101,65 @@ type RequestMeta struct {
 	CacheKey       string
 	Stream         bool
 }
+
+type SessionSummary struct {
+	ID               string   `json:"id"`
+	Title            string   `json:"title"`
+	Turns            int      `json:"turns"`
+	MessagesCount    int      `json:"messages_count"`
+	ToolCalls        int      `json:"tool_calls"`
+	TotalTokens      int64    `json:"total_tokens"`
+	PromptTokens     int64    `json:"prompt_tokens"`
+	CompletionTokens int64    `json:"completion_tokens"`
+	CachedTokens     int64    `json:"cached_tokens"`
+	TotalDurationMS  int64    `json:"total_duration_ms"`
+	StartedAt        int64    `json:"started_at"`
+	LastActiveAt     int64    `json:"last_active_at"`
+	Providers        []string `json:"providers"`
+	Models           []string `json:"models"`
+	ErrorCount       int      `json:"error_count"`
+	CompactedCount   int      `json:"compacted_count"`
+	RequestIDs       []string `json:"request_ids"`
+}
+
+type WorkflowToolCall struct {
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+type WorkflowMessage struct {
+	Role       string             `json:"role"`
+	Content    string             `json:"content,omitempty"`
+	Reasoning  string             `json:"reasoning,omitempty"`
+	ToolCalls  []WorkflowToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string             `json:"tool_call_id,omitempty"`
+	ToolName   string             `json:"tool_name,omitempty"`
+}
+
+type SessionStep struct {
+	Index            int               `json:"index"`
+	RequestID        string            `json:"request_id"`
+	CreatedAt        int64             `json:"created_at"`
+	Provider         string            `json:"provider"`
+	Model            string            `json:"model"`
+	Path             string            `json:"path"`
+	StatusCode       int               `json:"status_code"`
+	DurationMS       int64             `json:"duration_ms"`
+	FromCache        bool              `json:"from_cache,omitzero"`
+	Compacted        bool              `json:"compacted,omitzero"`
+	MessagesCount    int               `json:"messages_count"`
+	TotalTokens      int64             `json:"total_tokens"`
+	PromptTokens     int64             `json:"prompt_tokens"`
+	CompletionTokens int64             `json:"completion_tokens"`
+	CachedTokens     int64             `json:"cached_tokens"`
+	NewMessages      []WorkflowMessage `json:"new_messages,omitempty"`
+	ResponseMessage  *WorkflowMessage  `json:"response_message,omitempty"`
+	ErrorMessage     string            `json:"error_message,omitempty"`
+}
+
+type SessionDetail struct {
+	SessionSummary
+	SystemPrompt string        `json:"system_prompt,omitempty"`
+	Steps        []SessionStep `json:"steps"`
+}

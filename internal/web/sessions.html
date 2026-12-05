@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sessions - menshen</title>
+    <link rel="stylesheet" href="/assets/pico.min.css">
+    <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/alpine.min.js"></script>
+</head>
+<body x-data="sessionsPage()" @keyup.escape.window="closeDetail()">
+    <header class="container site-header">
+        <nav>
+            <ul>
+                <li><strong class="nav-brand">门神 menshen</strong></li>
+                <li><a href="/" class="nav-item">Overview</a></li>
+                <li><a href="/sessions" class="nav-item active">Sessions</a></li>
+                <li><a href="/logs" class="nav-item">Audit Logs</a></li>
+            </ul>
+            <ul>
+                <li><a href="https://github.com/jiacai2050/menshen" target="_blank" class="secondary">GitHub</a></li>
+            </ul>
+        </nav>
+    </header>
+
+    <main class="container">
+        <!-- Filter Bar -->
+        <div class="session-filter-bar">
+            <div>
+                <select x-model="days" @change="fetchSessions()">
+                    <option value="7">Last 7 Days</option>
+                    <option value="14">Last 14 Days</option>
+                    <option value="30">Last 30 Days</option>
+                    <option value="90">Last 90 Days</option>
+                </select>
+            </div>
+
+            <div>
+                <input type="search" placeholder="Filter by Prompt, Model, Provider, or Session ID..." x-model="searchQuery">
+            </div>
+
+            <div>
+                <label class="toggle-label">
+                    <input type="checkbox" x-model="multiTurnOnly">
+                    <span>Multi-turn only (&gt;1)</span>
+                </label>
+            </div>
+
+            <div>
+                <button class="secondary" @click="fetchSessions()" :disabled="loading" style="display: flex; align-items: center; gap: 0.3rem;">
+                    <span x-show="!loading">🔄 Refresh</span>
+                    <span x-show="loading">Loading...</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Summary Row -->
+        <div class="stats-summary">
+            <div>
+                Showing <strong x-text="filteredSessions().length"></strong> of <strong x-text="sessions.length"></strong> sessions
+                (<strong x-text="totalRequestsInView()"></strong> requests)
+                <span x-show="searchQuery || multiTurnOnly" class="secondary">(filtered)</span>
+            </div>
+            <div class="secondary" style="font-size: 0.75rem;">
+                Click a session to inspect workflow timeline &amp; export Markdown / JSON
+            </div>
+        </div>
+
+        <!-- Sessions Table -->
+        <figure class="log-table">
+            <table role="grid">
+                <thead>
+                    <tr>
+                        <th style="width: 14%">Last Active</th>
+                        <th>Workflow / First Prompt</th>
+                        <th style="width: 8%">Turns</th>
+                        <th style="width: 8%">Tools</th>
+                        <th style="width: 9%">Duration</th>
+                        <th style="width: 11%">Tokens</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-if="filteredSessions().length === 0 && !loading">
+                        <tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">No matching sessions found</td></tr>
+                    </template>
+                    <template x-for="s in filteredSessions()" :key="s.id">
+                        <tr class="log-row" @click="showDetail(s.id)">
+                            <td style="font-size: 0.75rem; white-space: nowrap;">
+                                <a :href="getPermalink(s.id)" @click.prevent="showDetail(s.id)" class="log-permalink" x-text="formatDate(s.last_active_at)"></a>
+                                <div class="secondary" style="font-size: 0.68rem;" x-show="s.turns > 1" x-text="'span ' + formatSpan(s.last_active_at - s.started_at)"></div>
+                            </td>
+                            <td style="max-width: 0;">
+                                <div class="session-title-cell">
+                                    <span class="session-title-text" :title="s.title" x-text="s.title || '(untitled)'"></span>
+                                    <div class="session-sub-meta">
+                                        <template x-for="p in (s.providers || [])" :key="p">
+                                            <span class="badge badge-provider" x-text="p"></span>
+                                        </template>
+                                        <template x-for="m in (s.models || [])" :key="m">
+                                            <span class="badge badge-size" x-text="m"></span>
+                                        </template>
+                                        <span class="badge badge-compact" x-show="s.compacted_count > 0" x-text="'⚡ ' + s.compacted_count + ' compact'"></span>
+                                        <span class="badge badge-status-err" x-show="s.error_count > 0" x-text="s.error_count + ' err'"></span>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="badge badge-msg-req" x-text="s.turns"></span>
+                            </td>
+                            <td>
+                                <span class="badge badge-tool-call" x-show="s.tool_calls > 0" x-text="s.tool_calls"></span>
+                                <span class="secondary" x-show="s.tool_calls === 0">-</span>
+                            </td>
+                            <td style="white-space: nowrap; font-size: 0.78rem;" x-text="formatDuration(s.total_duration_ms)"></td>
+                            <td style="white-space: nowrap;">
+                                <div style="font-weight: 500;" x-text="formatNumber(s.total_tokens)"></div>
+                                <div class="secondary" style="font-size: 0.68rem;" x-show="s.cached_tokens > 0" x-text="formatNumber(s.cached_tokens) + ' cached'"></div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </figure>
+
+        <!-- Workflow Detail Modal -->
+        <dialog id="session-modal" @click.self="closeDetail()">
+            <article>
+                <header style="margin-bottom: 0.6rem;">
+                    <a href="#close" aria-label="Close" class="close" @click.prevent="closeDetail()"></a>
+                    <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <strong style="font-size: 1rem;">Session Workflow</strong>
+                        <span class="badge badge-msg-req" x-show="selectedSession" x-text="(selectedSession?.turns || 0) + ' turns'"></span>
+                        <span class="badge badge-tool-call" x-show="selectedSession?.tool_calls > 0" x-text="(selectedSession?.tool_calls || 0) + ' tool calls'"></span>
+                        <span class="badge badge-compact" x-show="selectedSession?.compacted_count > 0" x-text="'⚡ ' + selectedSession.compacted_count + ' compact'"></span>
+                    </div>
+                </header>
+
+                <!-- Metadata Grid -->
+                <div class="modal-meta-grid" x-show="selectedSession">
+                    <div>
+                        <div class="meta-label">Session ID &amp; Permalink</div>
+                        <div class="meta-val" style="font-family: monospace; font-size: 0.75rem; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;">
+                            <span x-text="selectedSession?.id"></span>
+                            <button class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;" @click="copyPermalink()">
+                                <span x-text="copiedTarget === 'link' ? '✓ Copied Link' : '🔗 Copy Link'"></span>
+                            </button>
+                            <a :href="selectedSession ? getPermalink(selectedSession.id) : '#'" target="_blank" class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;">
+                                ↗ Open Tab
+                            </a>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="meta-label">Time Range</div>
+                        <div class="meta-val" style="font-size: 0.76rem;">
+                            <span x-text="formatDate(selectedSession?.started_at)"></span>
+                            <span class="secondary" x-show="selectedSession?.turns > 1" x-text="' → ' + formatDate(selectedSession?.last_active_at)"></span>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="meta-label">Models / Providers</div>
+                        <div class="meta-val" style="font-size: 0.76rem;">
+                            <span x-text="(selectedSession?.models || []).join(', ') || '-'"></span>
+                            <small class="secondary" x-text="(selectedSession?.providers || []).length ? ' (' + selectedSession.providers.join(', ') + ')' : ''"></small>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="meta-label">Total Duration / Tokens</div>
+                        <div class="meta-val" style="font-size: 0.76rem;">
+                            <span x-text="formatDuration(selectedSession?.total_duration_ms)"></span>
+                            &bull;
+                            <span x-text="formatNumber(selectedSession?.total_tokens) + ' tokens'"></span>
+                            <small class="secondary" x-show="selectedSession?.cached_tokens > 0" x-text="'(' + formatNumber(selectedSession?.cached_tokens) + ' cached)'"></small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Action Bar -->
+                <div class="tab-action-bar">
+                    <div class="body-tabs">
+                        <button class="body-tab-btn" :class="viewMode === 'timeline' ? 'active' : ''" @click="viewMode = 'timeline'">
+                            💬 Workflow Timeline
+                        </button>
+                        <button class="body-tab-btn" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">
+                            { } Raw JSON
+                        </button>
+                    </div>
+
+                    <div class="tab-right-actions">
+                        <button class="viewer-btn" @click="copyMarkdown()">
+                            <span x-text="copiedTarget === 'md' ? '✓ Copied MD!' : '📋 Copy MD'"></span>
+                        </button>
+                        <button class="viewer-btn" @click="exportMarkdown()">
+                            📝 Export Markdown
+                        </button>
+                        <button class="viewer-btn" @click="exportJSON()">
+                            💾 Export JSON
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Scrollable Content -->
+                <div class="modal-body-scroll">
+                    <div x-show="detailLoading" style="text-align: center; padding: 2rem; color: var(--text-muted);">
+                        Loading workflow timeline...
+                    </div>
+
+                    <!-- MODE 1: Workflow Timeline -->
+                    <template x-if="!detailLoading && selectedSession && viewMode === 'timeline'">
+                        <div>
+                            <!-- System Prompt (Collapsed by default) -->
+                            <template x-if="selectedSession.system_prompt">
+                                <details class="workflow-system-box">
+                                    <summary x-text="'System Prompt (' + formatNumber(selectedSession.system_prompt.length) + ' chars)'"></summary>
+                                    <pre x-text="selectedSession.system_prompt"></pre>
+                                </details>
+                            </template>
+
+                            <!-- Ordered Steps -->
+                            <template x-for="step in (selectedSession.steps || [])" :key="step.request_id">
+                                <div>
+                                    <div class="compact-divider" x-show="step.compacted">
+                                        <span>⚡ Context Compacted — Session Continued</span>
+                                    </div>
+
+                                    <div class="workflow-step">
+                                        <div class="workflow-step-header">
+                                            <div class="workflow-step-header-left">
+                                                <strong x-text="'Step #' + step.index"></strong>
+                                                <span :class="statusBadgeClass(step.status_code)" x-text="formatStatus(step.status_code)"></span>
+                                                <span class="badge badge-provider" x-text="step.provider || 'default'"></span>
+                                                <span class="badge badge-size" x-text="step.model || '-'"></span>
+                                                <span class="badge badge-stream" x-show="step.from_cache">CACHE HIT</span>
+                                            </div>
+                                            <div class="workflow-step-header-right">
+                                                <span x-text="formatDate(step.created_at)"></span>
+                                                <span>&bull;</span>
+                                                <span x-text="formatDuration(step.duration_ms)"></span>
+                                                <span>&bull;</span>
+                                                <span x-text="formatNumber(step.total_tokens) + ' tok'"></span>
+                                                <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="viewer-btn" style="padding: 1px 6px; font-size: 0.66rem;">
+                                                    ↗ Log
+                                                </a>
+                                            </div>
+                                        </div>
+
+                                        <div class="workflow-step-body">
+                                            <!-- Incremental Input Messages -->
+                                            <template x-for="(msg, idx) in (step.new_messages || [])" :key="idx">
+                                                <div class="msg-card">
+                                                    <div class="msg-header" style="cursor: default;">
+                                                        <div class="msg-header-left">
+                                                            <span :class="'msg-role-badge msg-role-' + roleClass(msg.role)" x-text="msg.role"></span>
+                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="msg.tool_name" x-text="msg.tool_name"></span>
+                                                            <span class="secondary" style="font-size: 0.7rem; font-family: monospace;" x-show="msg.tool_call_id" x-text="msg.tool_call_id"></span>
+                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="msg.content" x-text="formatNumber(msg.content.length) + ' chars'"></span>
+                                                        </div>
+                                                    </div>
+
+                                                    <!-- Collapse long tool results by default -->
+                                                    <template x-if="msg.role === 'tool' && msg.content && msg.content.length > 400">
+                                                        <details class="tool-detail-block">
+                                                            <summary x-text="'Tool Output (' + formatNumber(msg.content.length) + ' chars) — click to expand'"></summary>
+                                                            <pre x-text="msg.content"></pre>
+                                                        </details>
+                                                    </template>
+                                                    <template x-if="!(msg.role === 'tool' && msg.content && msg.content.length > 400) && msg.content">
+                                                        <div class="msg-content" x-text="msg.content"></div>
+                                                    </template>
+
+                                                    <!-- Tool calls inside message (rare, e.g. compacted history) -->
+                                                    <template x-for="(tc, tIdx) in (msg.tool_calls || [])" :key="tIdx">
+                                                        <details class="tool-detail-block">
+                                                            <summary x-text="'🔧 ' + (tc.name || 'tool') + (tc.arguments ? ' (' + formatNumber(tc.arguments.length) + ' chars)' : '')"></summary>
+                                                            <pre x-text="formatJSONPretty(tc.arguments)"></pre>
+                                                        </details>
+                                                    </template>
+                                                </div>
+                                            </template>
+
+                                            <!-- Error Message -->
+                                            <template x-if="step.error_message">
+                                                <div class="error-card">
+                                                    <strong>Upstream Error:</strong>
+                                                    <span x-text="step.error_message"></span>
+                                                </div>
+                                            </template>
+
+                                            <!-- Assistant Response -->
+                                            <template x-if="step.response_message">
+                                                <div class="msg-card">
+                                                    <div class="msg-header" style="cursor: default;">
+                                                        <div class="msg-header-left">
+                                                            <span class="msg-role-badge msg-role-assistant">assistant</span>
+                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="step.response_message.content" x-text="formatNumber(step.response_message.content.length) + ' chars'"></span>
+                                                            <span class="badge badge-tool-call" x-show="step.response_message.tool_calls?.length" x-text="step.response_message.tool_calls.length + ' tool call' + (step.response_message.tool_calls.length > 1 ? 's' : '')"></span>
+                                                        </div>
+                                                    </div>
+
+                                                    <template x-if="step.response_message.reasoning">
+                                                        <details class="tool-detail-block" style="border-color: var(--reasoning-border); background: var(--reasoning-bg);">
+                                                            <summary style="color: var(--reasoning-header-color);" x-text="'💭 Thinking / Reasoning (' + formatNumber(step.response_message.reasoning.length) + ' chars)'"></summary>
+                                                            <pre style="color: var(--reasoning-content-color);" x-text="step.response_message.reasoning"></pre>
+                                                        </details>
+                                                    </template>
+
+                                                    <template x-if="step.response_message.content">
+                                                        <div class="msg-content" x-text="step.response_message.content"></div>
+                                                    </template>
+
+                                                    <template x-for="(tc, tIdx) in (step.response_message.tool_calls || [])" :key="tIdx">
+                                                        <details class="tool-detail-block">
+                                                            <summary x-text="'🔧 ' + (tc.name || 'tool') + (tc.arguments ? ' (' + formatNumber(tc.arguments.length) + ' chars)' : '')"></summary>
+                                                            <pre x-text="formatJSONPretty(tc.arguments)"></pre>
+                                                        </details>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+
+                    <!-- MODE 2: Raw JSON -->
+                    <template x-if="!detailLoading && selectedSession && viewMode === 'raw'">
+                        <pre class="json-box wrap" x-text="JSON.stringify(selectedSession, null, 2)"></pre>
+                    </template>
+                </div>
+            </article>
+        </dialog>
+    </main>
+
+    <footer class="container site-footer">
+        <small style="color: var(--pico-muted-color);">menshen — Local-first AI Gateway</small>
+    </footer>
+
+    <script>
+        function sessionsPage() {
+            return {
+                days: 14,
+                sessions: [],
+                loading: false,
+                searchQuery: '',
+                multiTurnOnly: false,
+                selectedSession: null,
+                detailLoading: false,
+                viewMode: 'timeline',
+                copiedTarget: '',
+
+                async init() {
+                    await this.fetchSessions();
+
+                    const sessionId = this.getSessionIdFromLocation();
+                    if (sessionId) {
+                        await this.showDetail(sessionId, false);
+                    }
+
+                    window.addEventListener('popstate', async () => {
+                        const id = this.getSessionIdFromLocation();
+                        if (id) {
+                            await this.showDetail(id, false);
+                        } else {
+                            this.closeModalOnly();
+                        }
+                    });
+                },
+
+                getSessionIdFromLocation() {
+                    const path = window.location.pathname;
+                    if (path.startsWith('/sessions/')) {
+                        const id = decodeURIComponent(path.slice('/sessions/'.length));
+                        if (id && !id.includes('/')) return id;
+                    }
+                    const params = new URLSearchParams(window.location.search);
+                    return params.get('id') || '';
+                },
+
+                getPermalink(id) {
+                    return `/sessions/${encodeURIComponent(id)}`;
+                },
+
+                async fetchSessions() {
+                    this.loading = true;
+                    try {
+                        const res = await fetch(`/__report/sessions?days=${this.days}`);
+                        const data = await res.json();
+                        this.sessions = data || [];
+                    } catch (err) {
+                        console.error('Failed to fetch sessions:', err);
+                        this.sessions = [];
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+
+                filteredSessions() {
+                    const q = this.searchQuery.trim().toLowerCase();
+                    return this.sessions.filter(s => {
+                        if (this.multiTurnOnly && s.turns <= 1) return false;
+                        if (!q) return true;
+                        const haystack = [
+                            s.id,
+                            s.title,
+                            ...(s.providers || []),
+                            ...(s.models || [])
+                        ].join(' ').toLowerCase();
+                        return haystack.includes(q);
+                    });
+                },
+
+                totalRequestsInView() {
+                    return this.filteredSessions().reduce((acc, s) => acc + (s.turns || 0), 0);
+                },
+
+                async showDetail(id, pushState = true) {
+                    const modal = document.getElementById('session-modal');
+                    this.selectedSession = null;
+                    this.detailLoading = true;
+                    this.viewMode = 'timeline';
+                    if (modal && !modal.open) modal.showModal();
+
+                    if (pushState) {
+                        const target = this.getPermalink(id);
+                        if (window.location.pathname !== target) {
+                            window.history.pushState({ sessionId: id }, '', target);
+                        }
+                    }
+
+                    try {
+                        const res = await fetch(`/__report/session-detail?id=${encodeURIComponent(id)}&days=${Math.max(Number(this.days) || 14, 90)}`);
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        this.selectedSession = await res.json();
+                    } catch (err) {
+                        console.error('Failed to fetch session detail:', err);
+                        this.selectedSession = null;
+                    } finally {
+                        this.detailLoading = false;
+                    }
+                },
+
+                closeModalOnly() {
+                    const modal = document.getElementById('session-modal');
+                    if (modal && modal.open) modal.close();
+                    this.selectedSession = null;
+                },
+
+                closeDetail() {
+                    this.closeModalOnly();
+                    if (window.location.pathname !== '/sessions') {
+                        window.history.pushState({}, '', '/sessions');
+                    }
+                },
+
+                copyPermalink() {
+                    if (!this.selectedSession) return;
+                    const url = window.location.origin + this.getPermalink(this.selectedSession.id);
+                    navigator.clipboard.writeText(url).then(() => {
+                        this.copiedTarget = 'link';
+                        setTimeout(() => { if (this.copiedTarget === 'link') this.copiedTarget = ''; }, 1800);
+                    });
+                },
+
+                buildMarkdown() {
+                    const s = this.selectedSession;
+                    if (!s) return '';
+                    const lines = [];
+                    lines.push(`# ${s.title || s.id}`);
+                    lines.push('');
+                    lines.push(`- **Session ID**: \`${s.id}\``);
+                    lines.push(`- **Time**: ${this.formatDate(s.started_at)} → ${this.formatDate(s.last_active_at)}`);
+                    lines.push(`- **Turns**: ${s.turns} | **Tool Calls**: ${s.tool_calls} | **Compacted**: ${s.compacted_count}`);
+                    lines.push(`- **Models**: ${(s.models || []).join(', ') || '-'} | **Providers**: ${(s.providers || []).join(', ') || '-'}`);
+                    lines.push(`- **Tokens**: ${this.formatNumber(s.total_tokens)} (prompt: ${this.formatNumber(s.prompt_tokens)}, completion: ${this.formatNumber(s.completion_tokens)}, cached: ${this.formatNumber(s.cached_tokens)})`);
+                    lines.push(`- **Total Duration**: ${this.formatDuration(s.total_duration_ms)}`);
+                    lines.push('');
+
+                    if (s.system_prompt) {
+                        lines.push('<details>');
+                        lines.push(`<summary>System Prompt (${s.system_prompt.length} chars)</summary>`);
+                        lines.push('');
+                        lines.push('```text');
+                        lines.push(s.system_prompt);
+                        lines.push('```');
+                        lines.push('</details>');
+                        lines.push('');
+                    }
+
+                    for (const step of (s.steps || [])) {
+                        if (step.compacted) {
+                            lines.push('---');
+                            lines.push('> ⚡ **Context Compacted — Session Continued**');
+                            lines.push('---');
+                            lines.push('');
+                        }
+
+                        lines.push(`## Step ${step.index} (${this.formatDate(step.created_at)} · ${step.model || '-'} · ${this.formatDuration(step.duration_ms)} · ${this.formatNumber(step.total_tokens)} tok)`);
+                        lines.push('');
+
+                        for (const msg of (step.new_messages || [])) {
+                            const roleLabel = (msg.role || 'user').toUpperCase();
+                            if (msg.role === 'tool') {
+                                const summary = `Tool Output${msg.tool_name ? ' (' + msg.tool_name + ')' : ''}${msg.tool_call_id ? ' [' + msg.tool_call_id + ']' : ''} — ${(msg.content || '').length} chars`;
+                                lines.push('<details>');
+                                lines.push(`<summary>${summary}</summary>`);
+                                lines.push('');
+                                lines.push('```text');
+                                lines.push(msg.content || '');
+                                lines.push('```');
+                                lines.push('</details>');
+                                lines.push('');
+                            } else {
+                                lines.push(`### ${roleLabel}`);
+                                lines.push('');
+                                if (msg.content) {
+                                    lines.push(msg.content);
+                                    lines.push('');
+                                }
+                            }
+                        }
+
+                        if (step.error_message) {
+                            lines.push(`> ❌ **Error (${step.status_code})**: ${step.error_message}`);
+                            lines.push('');
+                        }
+
+                        const resp = step.response_message;
+                        if (resp) {
+                            lines.push('### ASSISTANT');
+                            lines.push('');
+                            if (resp.reasoning) {
+                                lines.push('<details>');
+                                lines.push(`<summary>Thinking / Reasoning (${resp.reasoning.length} chars)</summary>`);
+                                lines.push('');
+                                lines.push(resp.reasoning);
+                                lines.push('</details>');
+                                lines.push('');
+                            }
+                            if (resp.content) {
+                                lines.push(resp.content);
+                                lines.push('');
+                            }
+                            for (const tc of (resp.tool_calls || [])) {
+                                lines.push('<details>');
+                                lines.push(`<summary>🔧 Tool Call: <code>${tc.name || 'tool'}</code></summary>`);
+                                lines.push('');
+                                lines.push('```json');
+                                lines.push(this.formatJSONPretty(tc.arguments));
+                                lines.push('```');
+                                lines.push('</details>');
+                                lines.push('');
+                            }
+                        }
+                    }
+
+                    return lines.join('\n');
+                },
+
+                copyMarkdown() {
+                    const md = this.buildMarkdown();
+                    if (!md) return;
+                    navigator.clipboard.writeText(md).then(() => {
+                        this.copiedTarget = 'md';
+                        setTimeout(() => { if (this.copiedTarget === 'md') this.copiedTarget = ''; }, 1800);
+                    });
+                },
+
+                exportMarkdown() {
+                    const md = this.buildMarkdown();
+                    if (!md || !this.selectedSession) return;
+                    this.downloadFile(`${this.selectedSession.id}.md`, md, 'text/markdown;charset=utf-8');
+                },
+
+                exportJSON() {
+                    if (!this.selectedSession) return;
+                    this.downloadFile(`${this.selectedSession.id}.json`, JSON.stringify(this.selectedSession, null, 2), 'application/json;charset=utf-8');
+                },
+
+                downloadFile(filename, content, mime) {
+                    const blob = new Blob([content], { type: mime });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                },
+
+                roleClass(role) {
+                    if (role === 'assistant' || role === 'user' || role === 'tool' || role === 'system') return role;
+                    return 'user';
+                },
+
+                statusBadgeClass(code) {
+                    if (code >= 200 && code < 300) return 'badge badge-status-ok';
+                    if (code === 499) return 'badge badge-status-canceled';
+                    return 'badge badge-status-err';
+                },
+
+                formatStatus(code) {
+                    return code === 499 ? '499 Canceled' : String(code || '-');
+                },
+
+                formatDate(ts) {
+                    if (!ts) return '-';
+                    const d = new Date(ts);
+                    const pad = n => String(n).padStart(2, '0');
+                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+                },
+
+                formatDuration(ms) {
+                    if (!ms && ms !== 0) return '-';
+                    if (ms < 1000) return `${ms}ms`;
+                    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+                    return `${(ms / 60000).toFixed(1)}m`;
+                },
+
+                formatSpan(ms) {
+                    if (!ms || ms < 1000) return '<1s';
+                    const sec = Math.floor(ms / 1000);
+                    if (sec < 60) return `${sec}s`;
+                    const min = Math.floor(sec / 60);
+                    if (min < 60) return `${min}m`;
+                    const hr = Math.floor(min / 60);
+                    if (hr < 24) return `${hr}h ${min % 60}m`;
+                    return `${Math.floor(hr / 24)}d ${hr % 24}h`;
+                },
+
+                formatNumber(n) {
+                    return (n || 0).toLocaleString();
+                },
+
+                formatJSONPretty(str) {
+                    if (!str) return '';
+                    try {
+                        return JSON.stringify(JSON.parse(str), null, 2);
+                    } catch {
+                        return str;
+                    }
+                }
+            };
+        }
+    </script>
+</body>
+</html>

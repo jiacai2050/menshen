@@ -691,3 +691,170 @@ dialog article {
 }
 .json-box.wrap { white-space: pre-wrap; word-break: break-word; }
 .json-box.nowrap { white-space: pre; }
+
+/* ==========================================================================
+   Sessions & Workflow Timeline
+   ========================================================================== */
+.session-filter-bar {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: 0.8rem;
+    align-items: center;
+    background: var(--pico-card-background-color);
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--pico-card-border-color);
+    border-radius: 8px;
+    margin-bottom: 1.2rem;
+}
+.session-filter-bar select,
+.session-filter-bar input,
+.session-filter-bar button {
+    margin: 0;
+    height: auto;
+    font-size: 0.8rem;
+    padding: 0.3rem 0.6rem;
+}
+.session-filter-bar label.toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.session-filter-bar label.toggle-label input[type="checkbox"] {
+    margin: 0;
+    padding: 0;
+}
+.badge-compact {
+    background: var(--badge-stream-bg);
+    color: var(--badge-stream-color);
+    border: 1px solid var(--badge-stream-border);
+    font-size: 0.68rem;
+}
+.session-title-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+.session-title-text {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.session-sub-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+/* Workflow Timeline inside Modal */
+.workflow-step {
+    border: 1px solid var(--surface-border);
+    border-radius: 8px;
+    margin-bottom: 0.9rem;
+    background: var(--surface-bg);
+    overflow: hidden;
+}
+.workflow-step-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.45rem 0.8rem;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--surface-border);
+    font-size: 0.76rem;
+}
+.workflow-step-header-left {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+.workflow-step-header-right {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+.workflow-step-body {
+    padding: 0.75rem 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+.compact-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0.8rem 0;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--badge-stream-color);
+}
+.compact-divider::before,
+.compact-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--badge-stream-border);
+}
+.workflow-system-box {
+    border: 1px solid var(--surface-border);
+    border-radius: 6px;
+    background: var(--surface-subtle);
+    margin-bottom: 0.8rem;
+    font-size: 0.78rem;
+}
+.workflow-system-box summary {
+    padding: 0.45rem 0.8rem;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.workflow-system-box pre {
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    border-top: 1px solid var(--surface-border);
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.76rem;
+    max-height: 240px;
+    overflow-y: auto;
+    background: transparent;
+}
+.tool-detail-block {
+    margin: 0.4rem 0.8rem 0.6rem 0.8rem;
+    border: 1px dashed var(--tool-box-border);
+    border-radius: 6px;
+    background: var(--tool-box-bg);
+    font-size: 0.76rem;
+}
+.tool-detail-block summary {
+    padding: 0.35rem 0.65rem;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.tool-detail-block pre {
+    margin: 0;
+    padding: 0.5rem 0.7rem;
+    border-top: 1px dashed var(--tool-box-border);
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.74rem;
+    max-height: 300px;
+    overflow-y: auto;
+    background: transparent;
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,15 +23,17 @@ import (
 )
 
 const (
-	authHeaderName      = "Authorization"
-	providerPathPrefix  = "/provider/"
-	providerPathRoot    = "/provider"
-	reportModelsPath    = "/__report/models"
-	reportProvidersPath = "/__report/providers"
-	reportSummaryPath   = "/__report/summary"
-	reportDailyPath     = "/__report/daily"
-	reportLogsPath      = "/__report/logs"
-	reportLogDetailPath = "/__report/log"
+	authHeaderName          = "Authorization"
+	providerPathPrefix      = "/provider/"
+	providerPathRoot        = "/provider"
+	reportModelsPath        = "/__report/models"
+	reportProvidersPath     = "/__report/providers"
+	reportSummaryPath       = "/__report/summary"
+	reportDailyPath         = "/__report/daily"
+	reportLogsPath          = "/__report/logs"
+	reportLogDetailPath     = "/__report/log"
+	reportSessionsPath      = "/__report/sessions"
+	reportSessionDetailPath = "/__report/session-detail"
 )
 
 const statusClientClosedRequest = 499
@@ -268,6 +271,10 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			g.handleLogsPage(w)
 			return
 		}
+		if r.URL.Path == "/sessions" || strings.HasPrefix(r.URL.Path, "/sessions/") {
+			g.handleSessionsPage(w)
+			return
+		}
 	}
 
 	if strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -294,6 +301,12 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case reportLogDetailPath:
 			g.handleLogDetailReport(w, r)
+			return
+		case reportSessionsPath:
+			g.handleSessionsReport(w, r)
+			return
+		case reportSessionDetailPath:
+			g.handleSessionDetailReport(w, r)
 			return
 		}
 	}
@@ -695,6 +708,45 @@ func (g *Gateway) handleLogDetailReport(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(detail)
 }
 
+func (g *Gateway) handleSessionsReport(w http.ResponseWriter, r *http.Request) {
+	days := g.getDays(r)
+	sessions, err := g.storage.Sessions(days)
+	if err != nil {
+		logError("sessions report error: %v", err)
+		http.Error(w, "failed to query sessions", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(sessions)
+}
+
+func (g *Gateway) handleSessionDetailReport(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+	days := g.getDays(r)
+	if r.URL.Query().Get("days") == "" {
+		days = 90
+	}
+
+	detail, err := g.storage.SessionDetail(id, days)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		logError("session detail error: %v", err)
+		http.Error(w, "failed to query session detail", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(detail)
+}
+
 func (g *Gateway) getDays(r *http.Request) int {
 	daysStr := r.URL.Query().Get("days")
 	days := 14 // default
@@ -720,6 +772,16 @@ func (g *Gateway) handleLogsPage(w http.ResponseWriter) {
 	content, err := web.Assets.ReadFile("logs.html")
 	if err != nil {
 		http.Error(w, "logs page not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(content)
+}
+
+func (g *Gateway) handleSessionsPage(w http.ResponseWriter) {
+	content, err := web.Assets.ReadFile("sessions.html")
+	if err != nil {
+		http.Error(w, "sessions page not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
