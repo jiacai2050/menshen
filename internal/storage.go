@@ -154,9 +154,10 @@ func (s *Storage) init() error {
 			request_id       TEXT PRIMARY KEY,
 			session_id       TEXT NOT NULL,
 			created_at       INTEGER NOT NULL,
-			compacted        INTEGER NOT NULL DEFAULT 0,
-			title            TEXT NOT NULL DEFAULT '',
-			messages_count   INTEGER NOT NULL DEFAULT 0,
+			compacted          INTEGER NOT NULL DEFAULT 0,
+			title              TEXT NOT NULL DEFAULT '',
+			last_input_preview TEXT NOT NULL DEFAULT '',
+			messages_count     INTEGER NOT NULL DEFAULT 0,
 			tool_calls       INTEGER NOT NULL DEFAULT 0,
 			has_error        INTEGER NOT NULL DEFAULT 0,
 			explicit_id      TEXT NOT NULL DEFAULT '',
@@ -368,58 +369,22 @@ const (
 )
 
 func (s *Storage) RequestLogs(days int, limit int) ([]LogEntry, error) {
-	query := fmt.Sprintf(`
-		SELECT 
-			rl.id, rl.created_at, rl.model, COALESCE(rl.provider, ''), rl.path, 
-			rs.status_code, rs.duration_ms, 
+	rows, err := s.db.Query(`
+		SELECT
+			rl.id, rl.created_at, rl.model, COALESCE(rl.provider, ''), rl.path,
+			rs.status_code, rs.duration_ms,
 			COALESCE(ul.total_tokens, 0),
-			%s AS req_messages,
-			%s AS resp_messages,
-			CASE 
-				WHEN json_valid(rb.content) = 1 THEN 
-					SUBSTR(
-						COALESCE(
-							NULLIF(TRIM(json_extract(rb.content, '$.system[0].text')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.system')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.messages[0].content[0].text')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.messages[0].content')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.messages[1].content[0].text')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.messages[1].content')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.prompt')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.input[0]')), ''),
-							NULLIF(TRIM(json_extract(rb.content, '$.input')), ''),
-							TRIM(rb.content)
-						),
-						1, 150
-					)
-				ELSE SUBSTR(TRIM(COALESCE(rb.content, '')), 1, 150)
-			END AS req_preview,
-			CASE 
-				WHEN json_valid(rsb.content) = 1 THEN 
-					SUBSTR(
-						COALESCE(
-							NULLIF(TRIM(json_extract(rsb.content, '$.choices[0].message.content')), ''),
-							NULLIF(TRIM(json_extract(rsb.content, '$.choices[0].text')), ''),
-							NULLIF(TRIM(json_extract(rsb.content, '$.content[0].text')), ''),
-							NULLIF(TRIM(json_extract(rsb.content, '$.content[1].text')), ''),
-							NULLIF(TRIM(json_extract(rsb.content, '$.content[2].text')), ''),
-							NULLIF(TRIM(json_extract(rsb.content, '$.error.message')), ''),
-							TRIM(rsb.content)
-						),
-						1, 150
-					)
-				ELSE SUBSTR(TRIM(COALESCE(rsb.content, '')), 1, 150)
-			END AS resp_preview
+			COALESCE(st.messages_count, 0) AS req_messages,
+			CASE WHEN rs.status_code >= 400 THEN 0 ELSE 1 END AS resp_messages,
+			COALESCE(NULLIF(st.last_input_preview, ''), st.title, '') AS req_preview
 		FROM request_logs rl
 		JOIN response_logs rs ON rs.request_id = rl.id
 		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
-		LEFT JOIN request_bodies rb ON rb.request_id = rl.id
-		LEFT JOIN response_bodies rsb ON rsb.request_id = rl.id
+		LEFT JOIN session_turns st ON st.request_id = rl.id
 		WHERE rl.created_at >= (unixepoch('now', ?) * 1000)
 		ORDER BY rl.created_at DESC
 		LIMIT ?
-	`, sqlReqMessagesExpr, sqlRespMessagesExpr)
-	rows, err := s.db.Query(query, fmt.Sprintf("-%d days", days), limit)
+	`, fmt.Sprintf("-%d days", days), limit)
 	if err != nil {
 		return nil, fmt.Errorf("query request logs: %w", err)
 	}
@@ -428,18 +393,15 @@ func (s *Storage) RequestLogs(days int, limit int) ([]LogEntry, error) {
 	var logs []LogEntry
 	for rows.Next() {
 		var l LogEntry
-		var reqPrev, resPrev []byte
 		if err := rows.Scan(
 			&l.ID, &l.CreatedAt, &l.Model, &l.Provider, &l.Path,
 			&l.StatusCode, &l.DurationMS, &l.TotalTokens,
 			&l.MessagesCount,
 			&l.ResponseMessages,
-			&reqPrev, &resPrev,
+			&l.RequestBodyPreview,
 		); err != nil {
 			return nil, fmt.Errorf("scan log entry: %w", err)
 		}
-		l.RequestBodyPreview = string(reqPrev)
-		l.ResponseBodyPreview = string(resPrev)
 		logs = append(logs, l)
 	}
 	return logs, nil

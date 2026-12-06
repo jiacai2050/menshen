@@ -3,154 +3,160 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Overview - menshen</title>
-    <link rel="stylesheet" href="/assets/pico.min.css">
+    <title>Overview | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
     <script defer src="/assets/alpine.min.js"></script>
     <script src="/assets/chart.min.js"></script>
 </head>
 <body x-data="overviewPage()">
-    <header class="container site-header">
-        <nav>
-            <ul>
-                <li><strong class="nav-brand">门神 menshen</strong></li>
-                <li><a href="/" class="nav-item active">Overview</a></li>
-                <li><a href="/sessions" class="nav-item">Sessions</a></li>
-                <li><a href="/logs" class="nav-item">Audit Logs</a></li>
-            </ul>
-            <ul>
-                <li><a href="https://github.com/jiacai2050/menshen" target="_blank" class="secondary">GitHub</a></li>
-            </ul>
-        </nav>
+    <!-- Shared Single-Line Top Navigation -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <a href="/" class="brand">
+                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+                    <line x1="12" y1="7" x2="12" y2="17"/>
+                    <line x1="9" y1="12" x2="9.01" y2="12"/>
+                    <line x1="15" y1="12" x2="15.01" y2="12"/>
+                </svg>
+                <span>门神 menshen</span>
+            </a>
+            <nav class="nav-links" aria-label="Primary">
+                <a href="/" class="nav-link active">Overview</a>
+                <a href="/sessions" class="nav-link">Sessions</a>
+                <a href="/logs" class="nav-link">Audit Logs</a>
+            </nav>
+        </div>
+
+        <div class="topbar-right">
+            <select class="period-select" aria-label="Time window" x-model="days" @change="refreshData()">
+                <option value="7">Last 7 days</option>
+                <option value="14">Last 14 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+            </select>
+            <a href="https://github.com/jiacai2050/menshen" target="_blank" class="topbar-ext">GitHub</a>
+        </div>
     </header>
 
-    <main class="container">
-        <!-- Global Controls -->
-        <div class="header-controls">
-            <label for="period-select">Period:</label>
-            <select id="period-select" x-model="days" @change="refreshData()">
-                <option value="7">Last 7 Days</option>
-                <option value="14">Last 14 Days</option>
-                <option value="30">Last 30 Days</option>
-                <option value="90">Last 90 Days</option>
-            </select>
-        </div>
-
-        <!-- Metric Cards -->
-        <div class="grid grid-stats">
-            <div class="card">
-                <h5>Total Requests</h5>
-                <div class="value" x-text="formatNumber(summary.total_requests)"></div>
+    <main class="console-main">
+        <!-- KPI Summary Strip -->
+        <section class="kpi-strip" aria-label="Usage summary">
+            <div class="kpi-card">
+                <div class="kpi-label">Total requests</div>
+                <div class="kpi-value" x-text="formatNumber(summary.total_requests)"></div>
             </div>
-            <div class="card">
-                <h5>Cache Hit Rate</h5>
-                <div class="value" x-text="hitRate()"></div>
+            <div class="kpi-card">
+                <div class="kpi-label">Cache hit rate</div>
+                <div class="kpi-value" x-text="hitRate()"></div>
             </div>
-            <div class="card">
-                <h5>Total Tokens</h5>
-                <div class="value" x-text="formatNumber(summary.total_tokens)"></div>
+            <div class="kpi-card">
+                <div class="kpi-label">Total tokens</div>
+                <div class="kpi-value" x-text="formatNumber(summary.total_tokens)"></div>
             </div>
-            <div class="card">
-                <h5>Cached Tokens</h5>
-                <div class="value" x-text="formatNumber(summary.cached_tokens)"></div>
+            <div class="kpi-card">
+                <div class="kpi-label">Cached tokens</div>
+                <div class="kpi-value" x-text="formatNumber(summary.cached_tokens)"></div>
             </div>
-        </div>
-
-        <!-- Trend Charts Grid -->
-        <div class="grid" style="margin-bottom: 2rem;">
-            <section style="margin-bottom: 0;">
-                <h5>Requests Trend</h5>
-                <div class="chart-card">
-                    <canvas id="requestsChart"></canvas>
-                </div>
-            </section>
-            <section style="margin-bottom: 0;">
-                <h5>Tokens Trend</h5>
-                <div class="chart-card">
-                    <canvas id="usageChart"></canvas>
-                </div>
-            </section>
-        </div>
-
-        <!-- Provider Breakdown -->
-        <section>
-            <h5>Provider Breakdown</h5>
-            <figure>
-                <table role="grid">
-                    <thead>
-                        <tr>
-                            <th>Provider</th>
-                            <th>Requests</th>
-                            <th>Cache Hits</th>
-                            <th>Total Tokens</th>
-                            <th>Cached Tokens</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-if="providers.length === 0">
-                            <tr><td colspan="5" style="text-align: center; color: #888;">No provider usage data yet</td></tr>
-                        </template>
-                        <template x-for="p in providers" :key="p.provider">
-                            <tr>
-                                <td style="font-weight: 500;" x-text="p.provider"></td>
-                                <td x-text="formatNumber(p.request_count)"></td>
-                                <td x-text="formatNumber(p.cache_hits)"></td>
-                                <td x-text="formatNumber(p.total_tokens)"></td>
-                                <td x-text="formatNumber(p.cached_tokens)"></td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-            </figure>
         </section>
 
-        <!-- Model Breakdown -->
-        <section>
-            <h5>Model Breakdown</h5>
-            <figure>
-                <table role="grid">
-                    <thead>
-                        <tr>
-                            <th>Model</th>
-                            <th>Requests</th>
-                            <th>Cache Hits</th>
-                            <th>Total Tokens</th>
-                            <th>Cached Tokens</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-if="models.length === 0">
-                            <tr><td colspan="5" style="text-align: center; color: #888;">No model usage data yet</td></tr>
-                        </template>
-                        <template x-for="m in models" :key="m.model">
+        <!-- Dual Trend Charts -->
+        <section class="charts-grid" aria-label="Daily trends">
+            <div class="panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">Requests Trend</h2>
+                </div>
+                <div class="chart-body">
+                    <canvas id="requestsChart"></canvas>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">Tokens Trend</h2>
+                </div>
+                <div class="chart-body">
+                    <canvas id="usageChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Provider & Model Breakdowns -->
+        <section class="breakdown-grid" aria-label="Breakdowns">
+            <div class="panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">Provider breakdown</h2>
+                </div>
+                <div style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
                             <tr>
-                                <td style="font-weight: 500;" x-text="m.model"></td>
-                                <td x-text="formatNumber(m.request_count)"></td>
-                                <td x-text="formatNumber(m.cache_hits)"></td>
-                                <td x-text="formatNumber(m.total_tokens)"></td>
-                                <td x-text="formatNumber(m.cached_tokens)"></td>
+                                <th>Provider</th>
+                                <th class="num-col">Requests</th>
+                                <th class="num-col">Cache hits</th>
+                                <th class="num-col">Total tokens</th>
+                                <th class="num-col">Cached</th>
                             </tr>
-                        </template>
-                    </tbody>
-                </table>
-            </figure>
+                        </thead>
+                        <tbody>
+                            <template x-if="providers.length === 0">
+                                <tr>
+                                    <td colspan="5" style="text-align: center; color: var(--ink-muted); padding: 2rem;">No provider usage data yet</td>
+                                </tr>
+                            </template>
+                            <template x-for="p in providers" :key="p.provider">
+                                <tr>
+                                    <td style="font-weight: 600;" x-text="p.provider"></td>
+                                    <td class="num-col" x-text="formatNumber(p.request_count)"></td>
+                                    <td class="num-col" x-text="formatNumber(p.cache_hits)"></td>
+                                    <td class="num-col" x-text="formatNumber(p.total_tokens)"></td>
+                                    <td class="num-col" style="color: var(--ink-secondary);" x-text="formatNumber(p.cached_tokens)"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <h2 class="panel-title">Model breakdown</h2>
+                </div>
+                <div style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Model</th>
+                                <th class="num-col">Requests</th>
+                                <th class="num-col">Cache hits</th>
+                                <th class="num-col">Total tokens</th>
+                                <th class="num-col">Cached</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-if="models.length === 0">
+                                <tr>
+                                    <td colspan="5" style="text-align: center; color: var(--ink-muted); padding: 2rem;">No model usage data yet</td>
+                                </tr>
+                            </template>
+                            <template x-for="m in models" :key="m.model">
+                                <tr>
+                                    <td style="font-weight: 600;" x-text="m.model"></td>
+                                    <td class="num-col" x-text="formatNumber(m.request_count)"></td>
+                                    <td class="num-col" x-text="formatNumber(m.cache_hits)"></td>
+                                    <td class="num-col" x-text="formatNumber(m.total_tokens)"></td>
+                                    <td class="num-col" style="color: var(--ink-secondary);" x-text="formatNumber(m.cached_tokens)"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </section>
     </main>
 
-    <footer class="container" style="margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--pico-muted-border-color);">
-        <div class="grid">
-            <div>
-                <small><strong>menshen</strong></small><br>
-                <small class="secondary">The local-first AI door guardian.</small>
-            </div>
-            <div style="text-align: right;">
-                <small class="secondary">
-                    Built with Go & Modern SQLite. 
-                    <a href="https://github.com/jiacai2050/menshen" target="_blank" style="margin-left: 0.5rem;">GitHub</a>
-                </small><br>
-                <small style="color: #198754;">● Connected & Secure</small>
-            </div>
-        </div>
+    <footer class="console-footer">
+        <span>menshen · Local-first AI Gateway</span>
+        <span>Built with Go and SQLite</span>
     </footer>
 
     <script>
@@ -198,55 +204,36 @@
                     if (this.requestsChart) this.requestsChart.destroy();
 
                     const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                    const textColor = isDark ? '#94a3b8' : '#64748b';
-                    const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-                    const directBg = isDark ? 'rgba(56, 189, 248, 0.35)' : '#cce5ff';
-                    const directBorder = isDark ? '#38bdf8' : '#0066cc';
-                    const cacheBg = isDark ? 'rgba(52, 211, 153, 0.35)' : '#d1e7dd';
-                    const cacheBorder = isDark ? '#34d399' : '#198754';
+                    const textColor = isDark ? '#9ca3af' : '#6b7280';
+                    const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(17, 24, 39, 0.06)';
+                    const directBg = isDark ? 'rgba(59, 130, 246, 0.55)' : 'rgba(29, 78, 216, 0.72)';
+                    const cacheBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
 
                     this.requestsChart = new Chart(ctx, {
                         type: 'bar',
                         data: {
                             labels: this.daily.map(d => d.date),
                             datasets: [{
-                                label: 'Direct Requests',
+                                label: 'Direct requests',
                                 data: this.daily.map(d => Math.max(0, d.request_count - (d.cache_hits || 0))),
                                 backgroundColor: directBg,
-                                borderColor: directBorder,
-                                borderWidth: 1
+                                borderRadius: 3
                             }, {
-                                label: 'Cache Hits',
+                                label: 'Cache hits',
                                 data: this.daily.map(d => d.cache_hits || 0),
                                 backgroundColor: cacheBg,
-                                borderColor: cacheBorder,
-                                borderWidth: 1
+                                borderRadius: 3
                             }]
                         },
                         options: {
                             responsive: true,
                             maintainAspectRatio: false,
                             scales: {
-                                x: {
-                                    stacked: true,
-                                    grid: { display: false },
-                                    ticks: { color: textColor }
-                                },
-                                y: {
-                                    stacked: true,
-                                    beginAtZero: true,
-                                    grid: { color: gridColor },
-                                    ticks: {
-                                        color: textColor,
-                                        precision: 0
-                                    }
-                                }
+                                x: { stacked: true, grid: { display: false }, ticks: { color: textColor } },
+                                y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, precision: 0 } }
                             },
                             plugins: {
-                                legend: {
-                                    position: 'bottom',
-                                    labels: { color: textColor }
-                                }
+                                legend: { position: 'bottom', labels: { color: textColor, boxWidth: 10, padding: 14 } }
                             }
                         }
                     });
@@ -258,52 +245,36 @@
                     if (this.usageChart) this.usageChart.destroy();
 
                     const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                    const textColor = isDark ? '#94a3b8' : '#64748b';
-                    const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
-                    const promptBg = isDark ? 'rgba(168, 85, 247, 0.35)' : '#ede9fe';
-                    const promptBorder = isDark ? '#c084fc' : '#7c3aed';
-                    const compBg = isDark ? 'rgba(52, 211, 153, 0.35)' : '#d1e7dd';
-                    const compBorder = isDark ? '#34d399' : '#198754';
+                    const textColor = isDark ? '#9ca3af' : '#6b7280';
+                    const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(17, 24, 39, 0.06)';
+                    const promptBg = isDark ? 'rgba(139, 92, 246, 0.55)' : 'rgba(109, 40, 217, 0.68)';
+                    const compBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
 
                     this.usageChart = new Chart(ctx, {
                         type: 'bar',
                         data: {
                             labels: this.daily.map(d => d.date),
                             datasets: [{
-                                label: 'Prompt Tokens',
+                                label: 'Prompt tokens',
                                 data: this.daily.map(d => d.prompt_tokens),
                                 backgroundColor: promptBg,
-                                borderColor: promptBorder,
-                                borderWidth: 1
+                                borderRadius: 3
                             }, {
-                                label: 'Completion Tokens',
+                                label: 'Completion tokens',
                                 data: this.daily.map(d => d.completion_tokens),
                                 backgroundColor: compBg,
-                                borderColor: compBorder,
-                                borderWidth: 1
+                                borderRadius: 3
                             }]
                         },
                         options: {
                             responsive: true,
                             maintainAspectRatio: false,
                             scales: {
-                                x: {
-                                    stacked: true,
-                                    grid: { display: false },
-                                    ticks: { color: textColor }
-                                },
-                                y: {
-                                    stacked: true,
-                                    beginAtZero: true,
-                                    grid: { color: gridColor },
-                                    ticks: { color: textColor }
-                                }
+                                x: { stacked: true, grid: { display: false }, ticks: { color: textColor } },
+                                y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor } }
                             },
                             plugins: {
-                                legend: {
-                                    position: 'bottom',
-                                    labels: { color: textColor }
-                                }
+                                legend: { position: 'bottom', labels: { color: textColor, boxWidth: 10, padding: 14 } }
                             }
                         }
                     });
@@ -316,7 +287,7 @@
                     if (n === null || n === undefined) return '0';
                     return n.toLocaleString();
                 }
-            }
+            };
         }
     </script>
 </body>

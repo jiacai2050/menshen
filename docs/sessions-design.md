@@ -165,7 +165,7 @@ flowchart LR
      ORDER BY created_at DESC
      LIMIT 5;
      ```
-     仅当命中行 `has_error = 1` 或 `system_hash` 一致时合并。
+     仅当命中行 `has_error = 1` 或 `after_reply_hash == ""`（缺失 `PA`）时合并，避免误合已有正常 `PA` 的会话。
   3. **Tier 1c（原样重试 / Regenerate）**：用本轮完整输入 `Q_PI_full = chain(0..n-1)` 查历史 `PI`：
      ```sql
      SELECT session_id, created_at, has_error, system_hash
@@ -412,9 +412,10 @@ CREATE TABLE IF NOT EXISTS session_turns (
     request_id       TEXT PRIMARY KEY,
     session_id       TEXT NOT NULL,
     created_at       INTEGER NOT NULL,
-    compacted        INTEGER NOT NULL DEFAULT 0,
-    title            TEXT NOT NULL DEFAULT '',
-    messages_count   INTEGER NOT NULL DEFAULT 0,
+    compacted          INTEGER NOT NULL DEFAULT 0,
+    title              TEXT NOT NULL DEFAULT '',
+    last_input_preview TEXT NOT NULL DEFAULT '',
+    messages_count     INTEGER NOT NULL DEFAULT 0,
     tool_calls       INTEGER NOT NULL DEFAULT 0,
     has_error        INTEGER NOT NULL DEFAULT 0,
     explicit_id      TEXT NOT NULL DEFAULT '',
@@ -467,7 +468,7 @@ flowchart LR
 | 库 2（OpenAI + Claude 混合） | 1,567 条 | OpenAI 1,044 + Claude 523（0 条显式会话头） | 聚为 14 个多轮工作流，单会话最长 289 步 / 574.7 小时（24 天）；12 次“首步报错 400/499 后 11 秒切 Claude 续跑 250+ 步”均通过 Tier 1b-err 完整衔接 |
 
 ### 页面与报表接口（`/sessions`、`/sessions/<id>`）
-- **列表接口（`GET /__report/sessions`）**：支持 `days`（默认 `14`）、`min_turns`（对应 `Multi-turn only`，走 SQL `HAVING COUNT(*) >= ?`）、`limit`（默认 `200`）与 `offset`，0 次 BLOB 读取。
+- **列表接口（`GET /__report/sessions`）**：支持 `days`（默认 `14`）、`min_turns`（默认 `2`，对应 `Multi-turn only`，走 SQL `HAVING COUNT(*) >= ?`）、`limit`（默认 `200`）与 `offset`，0 次 BLOB 读取。
 - **详情接口（`GET /__report/session-detail?id=<session_id>`）**：直接走 `WHERE st.session_id = ? ORDER BY st.created_at ASC`（不受 `days` 窗口限制），自动去重历史上下文，按步骤展示增量，折叠 Thinking / Tool Call / Tool Output，支持 Copy Markdown、Export Markdown（`.md`）和 Export JSON（`.json`）。
 
 ### 已知边界（无状态代理的信息论极限）

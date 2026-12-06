@@ -3,357 +3,333 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sessions - menshen</title>
-    <link rel="stylesheet" href="/assets/pico.min.css">
+    <title>Sessions | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
     <script defer src="/assets/alpine.min.js"></script>
 </head>
-<body x-data="sessionsPage()" @keyup.escape.window="closeDetail()">
-    <header class="container site-header">
-        <nav>
-            <ul>
-                <li><strong class="nav-brand">门神 menshen</strong></li>
-                <li><a href="/" class="nav-item">Overview</a></li>
-                <li><a href="/sessions" class="nav-item active">Sessions</a></li>
-                <li><a href="/logs" class="nav-item">Audit Logs</a></li>
-            </ul>
-            <ul>
-                <li><a href="https://github.com/jiacai2050/menshen" target="_blank" class="secondary">GitHub</a></li>
-            </ul>
-        </nav>
+<body class="workspace-body" x-data="sessionsWorkspace()">
+    <!-- Single-line Full-Width Top Navigation -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <a href="/" class="brand">
+                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+                    <line x1="12" y1="7" x2="12" y2="17"/>
+                    <line x1="9" y1="12" x2="9.01" y2="12"/>
+                    <line x1="15" y1="12" x2="15.01" y2="12"/>
+                </svg>
+                <span>门神 menshen</span>
+            </a>
+            <nav class="nav-links" aria-label="Primary">
+                <a href="/" class="nav-link">Overview</a>
+                <a href="/sessions" class="nav-link active">Sessions</a>
+                <a href="/logs" class="nav-link">Audit Logs</a>
+            </nav>
+        </div>
+
+        <div class="topbar-right">
+            <select class="period-select" aria-label="Time window" x-model="days" @change="fetchSessions()">
+                <option value="7">Last 7 days</option>
+                <option value="14">Last 14 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+            </select>
+            <a href="https://github.com/jiacai2050/menshen" target="_blank" class="topbar-ext">GitHub</a>
+        </div>
     </header>
 
-    <main class="container">
-        <!-- Filter Bar -->
-        <div class="session-filter-bar">
-            <div>
-                <select x-model="days" @change="fetchSessions()">
-                    <option value="7">Last 7 Days</option>
-                    <option value="14">Last 14 Days</option>
-                    <option value="30">Last 30 Days</option>
-                    <option value="90">Last 90 Days</option>
-                </select>
-            </div>
-
-            <div>
-                <input type="search" placeholder="Filter by Prompt, Model, Provider, or Session ID..." x-model="searchQuery">
-            </div>
-
-            <div>
-                <label class="toggle-label">
-                    <input type="checkbox" x-model="multiTurnOnly" @change="fetchSessions()">
-                    <span>Multi-turn only (&gt;1)</span>
-                </label>
-            </div>
-
-            <div>
-                <button class="secondary" @click="fetchSessions()" :disabled="loading" style="display: flex; align-items: center; gap: 0.3rem;">
-                    <span x-show="!loading">🔄 Refresh</span>
-                    <span x-show="loading">Loading...</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- Summary Row -->
-        <div class="stats-summary">
-            <div>
-                Showing <strong x-text="filteredSessions().length"></strong> of <strong x-text="sessions.length"></strong> sessions
-                (<strong x-text="totalRequestsInView()"></strong> requests)
-                <span x-show="searchQuery || multiTurnOnly" class="secondary">(filtered)</span>
-            </div>
-            <div class="secondary" style="font-size: 0.75rem;">
-                Click a session to inspect workflow timeline &amp; export Markdown / JSON
-            </div>
-        </div>
-
-        <!-- Sessions Table -->
-        <figure class="log-table">
-            <table role="grid">
-                <thead>
-                    <tr>
-                        <th style="width: 14%">Last Active</th>
-                        <th>Workflow / First Prompt</th>
-                        <th style="width: 8%">Turns</th>
-                        <th style="width: 8%">Tools</th>
-                        <th style="width: 9%">Duration</th>
-                        <th style="width: 11%">Tokens</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template x-if="filteredSessions().length === 0 && !loading">
-                        <tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">No matching sessions found</td></tr>
-                    </template>
-                    <template x-for="s in filteredSessions()" :key="s.id">
-                        <tr class="log-row" @click="showDetail(s.id)">
-                            <td style="font-size: 0.75rem; white-space: nowrap;">
-                                <a :href="getPermalink(s.id)" @click.prevent.stop="showDetail(s.id)" class="log-permalink" x-text="formatDate(s.last_active_at)"></a>
-                                <div class="secondary" style="font-size: 0.68rem;" x-show="s.turns > 1" x-text="'span ' + formatSpan(s.last_active_at - s.started_at)"></div>
-                            </td>
-                            <td style="max-width: 0;">
-                                <div class="session-title-cell">
-                                    <span class="session-title-text" :title="s.title" x-text="s.title || '(untitled)'"></span>
-                                    <div class="session-sub-meta">
-                                        <template x-for="p in (s.providers || [])" :key="p">
-                                            <span class="badge badge-provider" x-text="p"></span>
-                                        </template>
-                                        <template x-for="m in (s.models || [])" :key="m">
-                                            <span class="badge badge-size" x-text="m"></span>
-                                        </template>
-                                        <span class="badge badge-compact" x-show="s.compacted_count > 0" x-text="'⚡ ' + s.compacted_count + ' compact'"></span>
-                                        <span class="badge badge-status-err" x-show="s.error_count > 0" x-text="s.error_count + ' err'"></span>
-                                    </div>
-                                </div>
-                            </td>
-                            <td>
-                                <span class="badge badge-msg-req" x-text="s.turns"></span>
-                            </td>
-                            <td>
-                                <span class="badge badge-tool-call" x-show="s.tool_calls > 0" x-text="s.tool_calls"></span>
-                                <span class="secondary" x-show="s.tool_calls === 0">-</span>
-                            </td>
-                            <td style="white-space: nowrap; font-size: 0.78rem;" x-text="formatDuration(s.total_duration_ms)"></td>
-                            <td style="white-space: nowrap;">
-                                <div style="font-weight: 500;" x-text="formatNumber(s.total_tokens)"></div>
-                                <div class="secondary" style="font-size: 0.68rem;" x-show="s.cached_tokens > 0" x-text="formatNumber(s.cached_tokens) + ' cached'"></div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
-        </figure>
-
-        <!-- Workflow Detail Modal -->
-        <dialog id="session-modal" @click.self="closeDetail()">
-            <article>
-                <header style="margin-bottom: 0.6rem;">
-                    <a href="#close" aria-label="Close" class="close" @click.prevent="closeDetail()"></a>
-                    <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                        <strong style="font-size: 1rem;">Session Workflow</strong>
-                        <span class="badge badge-msg-req" x-show="selectedSession" x-text="(selectedSession?.turns || 0) + ' turns'"></span>
-                        <span class="badge badge-tool-call" x-show="selectedSession?.tool_calls > 0" x-text="(selectedSession?.tool_calls || 0) + ' tool calls'"></span>
-                        <span class="badge badge-compact" x-show="selectedSession?.compacted_count > 0" x-text="'⚡ ' + (selectedSession?.compacted_count || 0) + ' compact'"></span>
-                    </div>
-                </header>
-
-                <!-- Metadata Grid -->
-                <div class="modal-meta-grid" x-show="selectedSession">
-                    <div>
-                        <div class="meta-label">Session ID &amp; Permalink</div>
-                        <div class="meta-val" style="font-family: monospace; font-size: 0.75rem; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;">
-                            <span x-text="selectedSession?.id"></span>
-                            <button class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;" @click="copyPermalink()">
-                                <span x-text="copiedTarget === 'link' ? '✓ Copied Link' : '🔗 Copy Link'"></span>
-                            </button>
-                            <a :href="selectedSession ? getPermalink(selectedSession.id) : '#'" target="_blank" class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;">
-                                ↗ Open Tab
-                            </a>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="meta-label">Time Range</div>
-                        <div class="meta-val" style="font-size: 0.76rem;">
-                            <span x-text="formatDate(selectedSession?.started_at)"></span>
-                            <span class="secondary" x-show="selectedSession?.turns > 1" x-text="' → ' + formatDate(selectedSession?.last_active_at)"></span>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="meta-label">Models / Providers</div>
-                        <div class="meta-val" style="font-size: 0.76rem;">
-                            <span x-text="(selectedSession?.models || []).join(', ') || '-'"></span>
-                            <small class="secondary" x-text="(selectedSession?.providers || []).length ? ' (' + (selectedSession?.providers || []).join(', ') + ')' : ''"></small>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="meta-label">Total Duration / Tokens</div>
-                        <div class="meta-val" style="font-size: 0.76rem;">
-                            <span x-text="formatDuration(selectedSession?.total_duration_ms)"></span>
-                            &bull;
-                            <span x-text="formatNumber(selectedSession?.total_tokens) + ' tokens'"></span>
-                            <small class="secondary" x-show="selectedSession?.cached_tokens > 0" x-text="'(' + formatNumber(selectedSession?.cached_tokens) + ' cached)'"></small>
-                        </div>
-                    </div>
+    <!-- Full-Viewport Master-Detail Workspace -->
+    <div class="workspace" :class="activeSessionId ? 'has-selection' : ''">
+        <!-- Left Sidebar: Sessions Index -->
+        <aside class="sidebar" aria-label="Sessions list">
+            <div class="sidebar-controls">
+                <div class="search-wrap">
+                    <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <input type="search" class="search-input" aria-label="Search sessions" placeholder="Filter prompt, model, provider..." x-model="searchQuery">
                 </div>
-
-                <!-- Action Bar -->
-                <div class="tab-action-bar">
-                    <div class="body-tabs">
-                        <button class="body-tab-btn" :class="viewMode === 'timeline' ? 'active' : ''" @click="viewMode = 'timeline'">
-                            💬 Workflow Timeline
-                        </button>
-                        <button class="body-tab-btn" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">
-                            { } Raw JSON
-                        </button>
-                    </div>
-
-                    <div class="tab-right-actions">
-                        <button class="viewer-btn" @click="copyMarkdown()">
-                            <span x-text="copiedTarget === 'md' ? '✓ Copied MD!' : '📋 Copy MD'"></span>
-                        </button>
-                        <button class="viewer-btn" @click="exportMarkdown()">
-                            📝 Export Markdown
-                        </button>
-                        <button class="viewer-btn" @click="exportJSON()">
-                            💾 Export JSON
-                        </button>
-                    </div>
+                <div class="sidebar-subbar">
+                    <label class="toggle-check">
+                        <input type="checkbox" x-model="multiTurnOnly" @change="fetchSessions()">
+                        <span>Multi-turn only</span>
+                    </label>
+                    <button type="button" class="icon-btn" title="Refresh sessions" aria-label="Refresh sessions" @click="fetchSessions()" :disabled="loading">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                            <polyline points="21 3 21 9 15 9"/>
+                        </svg>
+                    </button>
                 </div>
+            </div>
 
-                <!-- Scrollable Content -->
-                <div class="modal-body-scroll">
-                    <div x-show="detailLoading" style="text-align: center; padding: 2rem; color: var(--text-muted);">
-                        Loading workflow timeline...
+            <div class="session-list">
+                <template x-if="loading && sessions.length === 0">
+                    <div style="padding: 2rem 1rem; text-align: center; color: var(--ink-muted); font-size: var(--text-sm);">
+                        Loading sessions...
                     </div>
+                </template>
+                <template x-if="!loading && filteredSessions().length === 0">
+                    <div style="padding: 2rem 1rem; text-align: center; color: var(--ink-muted); font-size: var(--text-sm);">
+                        No matching sessions
+                    </div>
+                </template>
+                <template x-for="s in filteredSessions()" :key="s.id">
+                    <button type="button" class="session-item" :class="activeSessionId === s.id ? 'active' : ''" @click="selectSession(s.id)">
+                        <span class="session-item-title" x-text="s.title || '(untitled)'"></span>
+                        <span class="session-item-meta">
+                            <span class="session-item-meta-left">
+                                <span x-text="s.turns + ' turns'"></span>
+                                <span>&middot;</span>
+                                <span x-text="formatCompactTokens(s.total_tokens)"></span>
+                                <span class="dot-compact" x-show="s.compacted_count > 0" title="Context compacted"></span>
+                                <span class="dot-err" x-show="s.error_count > 0" :title="s.error_count + ' error(s)'"></span>
+                            </span>
+                            <span x-text="formatRelativeTime(s.last_active_at)"></span>
+                        </span>
+                    </button>
+                </template>
+            </div>
 
-                    <!-- MODE 1: Workflow Timeline -->
-                    <template x-if="!detailLoading && selectedSession && viewMode === 'timeline'">
-                        <div>
-                            <!-- System Prompt (Collapsed by default) -->
-                            <template x-if="selectedSession.system_prompt">
-                                <details class="workflow-system-box">
-                                    <summary x-text="'System Prompt (' + formatNumber(selectedSession.system_prompt.length) + ' chars)'"></summary>
-                                    <pre x-text="selectedSession.system_prompt"></pre>
-                                </details>
-                            </template>
+            <div class="sidebar-footer">
+                <span x-text="filteredSessions().length + ' sessions'"></span>
+                <span>&middot;</span>
+                <span x-text="formatNumber(totalRequestsInView()) + ' requests'"></span>
+            </div>
+        </aside>
 
-                            <!-- Ordered Steps (Progressive rendering for huge workflows) -->
-                            <template x-for="step in visibleStepsList()" :key="step.request_id">
-                                <div>
-                                    <div class="compact-divider" x-show="step.compacted">
-                                        <span>⚡ Context Compacted — Session Continued</span>
-                                    </div>
+        <!-- Right Stage: Full-Width Workflow Reader -->
+        <main class="stage">
+            <!-- Empty / No Selection State -->
+            <template x-if="!activeSessionId && !detailLoading">
+                <div class="empty-state">
+                    <h2>Select a workflow session</h2>
+                    <p>Choose a session from the left index to inspect its chronological timeline, tool calls, and export Markdown or JSON.</p>
+                </div>
+            </template>
 
-                                    <div class="workflow-step">
-                                        <div class="workflow-step-header">
-                                            <div class="workflow-step-header-left">
-                                                <strong x-text="'Step #' + step.index"></strong>
-                                                <span :class="statusBadgeClass(step.status_code)" x-text="formatStatus(step.status_code)"></span>
-                                                <span class="badge badge-provider" x-text="step.provider || 'default'"></span>
-                                                <span class="badge badge-size" x-text="step.model || '-'"></span>
-                                                <span class="badge badge-stream" x-show="step.from_cache">CACHE HIT</span>
-                                            </div>
-                                            <div class="workflow-step-header-right">
-                                                <span x-text="formatDate(step.created_at)"></span>
-                                                <span>&bull;</span>
-                                                <span x-text="formatDuration(step.duration_ms)"></span>
-                                                <span>&bull;</span>
-                                                <span x-text="formatNumber(step.total_tokens) + ' tok'"></span>
-                                                <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="viewer-btn" style="padding: 1px 6px; font-size: 0.66rem;">
-                                                    ↗ Log
-                                                </a>
-                                            </div>
-                                        </div>
+            <!-- Loading Detail State -->
+            <template x-if="detailLoading">
+                <div class="empty-state">
+                    <p>Loading workflow timeline...</p>
+                </div>
+            </template>
 
-                                        <div class="workflow-step-body">
-                                            <!-- Incremental Input Messages -->
-                                            <template x-for="(msg, idx) in (step.new_messages || [])" :key="idx">
-                                                <div class="msg-card">
-                                                    <div class="msg-header" style="cursor: default;">
-                                                        <div class="msg-header-left">
-                                                            <span :class="'msg-role-badge msg-role-' + roleClass(msg.role)" x-text="msg.role"></span>
-                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="msg.tool_name" x-text="msg.tool_name"></span>
-                                                            <span class="secondary" style="font-size: 0.7rem; font-family: monospace;" x-show="msg.tool_call_id" x-text="msg.tool_call_id"></span>
-                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="msg.content" x-text="formatNumber(msg.content?.length || 0) + ' chars'"></span>
-                                                        </div>
-                                                    </div>
-
-                                                    <!-- Collapse long tool results by default -->
-                                                    <template x-if="msg.role === 'tool' && msg.content && msg.content.length > 400">
-                                                        <details class="tool-detail-block">
-                                                            <summary x-text="'Tool Output (' + formatNumber(msg.content.length) + ' chars) — click to expand'"></summary>
-                                                            <pre x-text="msg.content"></pre>
-                                                        </details>
-                                                    </template>
-                                                    <template x-if="!(msg.role === 'tool' && msg.content && msg.content.length > 400) && msg.content">
-                                                        <div class="msg-content" x-text="msg.content"></div>
-                                                    </template>
-
-                                                    <!-- Tool calls inside message (rare, e.g. compacted history) -->
-                                                    <template x-for="(tc, tIdx) in (msg.tool_calls || [])" :key="tIdx">
-                                                        <details class="tool-detail-block">
-                                                            <summary x-text="'🔧 ' + (tc.name || 'tool') + (tc.arguments ? ' (' + formatNumber(tc.arguments.length) + ' chars)' : '')"></summary>
-                                                            <pre x-text="formatJSONPretty(tc.arguments)"></pre>
-                                                        </details>
-                                                    </template>
-                                                </div>
-                                            </template>
-
-                                            <!-- Error Message -->
-                                            <template x-if="step.error_message">
-                                                <div class="error-card">
-                                                    <strong>Upstream Error:</strong>
-                                                    <span x-text="step.error_message"></span>
-                                                </div>
-                                            </template>
-
-                                            <!-- Assistant Response -->
-                                            <template x-if="step.response_message">
-                                                <div class="msg-card">
-                                                    <div class="msg-header" style="cursor: default;">
-                                                        <div class="msg-header-left">
-                                                            <span class="msg-role-badge msg-role-assistant">assistant</span>
-                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="step.response_message.content" x-text="formatNumber(step.response_message.content?.length || 0) + ' chars'"></span>
-                                                            <span class="badge badge-tool-call" x-show="step.response_message.tool_calls?.length" x-text="(step.response_message.tool_calls?.length || 0) + ' tool call' + ((step.response_message.tool_calls?.length || 0) > 1 ? 's' : '')"></span>
-                                                        </div>
-                                                    </div>
-
-                                                    <template x-if="step.response_message.reasoning">
-                                                        <details class="tool-detail-block" style="border-color: var(--reasoning-border); background: var(--reasoning-bg);">
-                                                            <summary style="color: var(--reasoning-header-color);" x-text="'💭 Thinking / Reasoning (' + formatNumber(step.response_message.reasoning?.length || 0) + ' chars)'"></summary>
-                                                            <pre style="color: var(--reasoning-content-color);" x-text="step.response_message.reasoning"></pre>
-                                                        </details>
-                                                    </template>
-
-                                                    <template x-if="step.response_message.content">
-                                                        <div class="msg-content" x-text="step.response_message.content"></div>
-                                                    </template>
-
-                                                    <template x-for="(tc, tIdx) in (step.response_message.tool_calls || [])" :key="tIdx">
-                                                        <details class="tool-detail-block">
-                                                            <summary x-text="'🔧 ' + (tc.name || 'tool') + (tc.arguments ? ' (' + formatNumber(tc.arguments.length) + ' chars)' : '')"></summary>
-                                                            <pre x-text="formatJSONPretty(tc.arguments)"></pre>
-                                                        </details>
-                                                    </template>
-                                                </div>
-                                            </template>
-                                        </div>
-                                    </div>
-                                </div>
-                            </template>
-
-                            <!-- Load More Steps Bar -->
-                            <div x-show="(selectedSession.steps || []).length > visibleSteps" style="display: flex; align-items: center; justify-content: center; gap: 0.6rem; padding: 0.9rem 0;">
-                                <span class="secondary" style="font-size: 0.76rem;" x-text="`Showing ${visibleSteps} of ${selectedSession.steps.length} steps`"></span>
-                                <button type="button" class="viewer-btn" @click="visibleSteps += 50">
-                                    ▼ Load Next 50 Steps
-                                </button>
-                                <button type="button" class="viewer-btn" @click="visibleSteps = selectedSession.steps.length">
-                                    ⚡ Show All (<span x-text="selectedSession.steps.length - visibleSteps"></span> more)
-                                </button>
+            <!-- Active Session Workspace -->
+            <template x-if="!detailLoading && selectedSession">
+                <div style="display: flex; flex-direction: column; height: 100%; min-height: 0;">
+                    <!-- Sticky Workspace Header -->
+                    <div class="stage-header">
+                        <div class="stage-header-info">
+                            <div style="display: flex; align-items: center; gap: 0.5rem;">
+                                <button type="button" class="btn mobile-back-btn" @click="clearSelection()">Back</button>
+                                <h1 class="stage-title" :title="selectedSession.title" x-text="selectedSession.title || selectedSession.id"></h1>
+                            </div>
+                            <div class="stage-stats">
+                                <span x-text="(selectedSession.turns || 0) + ' turns'"></span>
+                                <template x-if="(selectedSession.tool_calls || 0) > 0">
+                                    <span x-text="'· ' + selectedSession.tool_calls + ' tools'"></span>
+                                </template>
+                                <span class="sep">&middot;</span>
+                                <span x-text="formatNumber(selectedSession.total_tokens) + ' tokens'"></span>
+                                <span x-show="(selectedSession.cached_tokens || 0) > 0" x-text="'(' + formatNumber(selectedSession.cached_tokens) + ' cached)'"></span>
+                                <span class="sep">&middot;</span>
+                                <span x-text="formatDuration(selectedSession.total_duration_ms)"></span>
+                                <span class="sep" x-show="(selectedSession.models || []).length">&middot;</span>
+                                <span x-show="(selectedSession.models || []).length" x-text="(selectedSession.models || []).join(', ')"></span>
+                                <span class="sep" x-show="(selectedSession.compacted_count || 0) > 0">&middot;</span>
+                                <span style="color: var(--status-compact); font-weight: 500;" x-show="(selectedSession.compacted_count || 0) > 0" x-text="selectedSession.compacted_count + ' compacted'"></span>
                             </div>
                         </div>
-                    </template>
 
-                    <!-- MODE 2: Raw JSON -->
-                    <template x-if="!detailLoading && selectedSession && viewMode === 'raw'">
-                        <pre class="json-box wrap" x-text="JSON.stringify(selectedSession, null, 2)"></pre>
-                    </template>
+                        <div class="stage-actions">
+                            <div class="segmented" role="tablist" aria-label="View mode">
+                                <button type="button" role="tab" :aria-selected="viewMode === 'timeline'" :class="viewMode === 'timeline' ? 'active' : ''" @click="viewMode = 'timeline'">Timeline</button>
+                                <button type="button" role="tab" :aria-selected="viewMode === 'raw'" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">JSON</button>
+                            </div>
+                            <button type="button" class="btn" @click="copyPermalink()" title="Copy permalink">
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                                </svg>
+                                <span x-text="copiedTarget === 'link' ? 'Copied' : 'Link'"></span>
+                            </button>
+                            <button type="button" class="btn" @click="copyMarkdown()">
+                                <span x-text="copiedTarget === 'md' ? 'Copied MD' : 'Copy MD'"></span>
+                            </button>
+                            <button type="button" class="btn" @click="exportJSON()">JSON</button>
+                            <button type="button" class="btn btn-primary" @click="exportMarkdown()">
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                    <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                                </svg>
+                                <span>Export MD</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Scrollable Reading Canvas -->
+                    <div class="stage-scroll" id="stage-scroll">
+                        <div class="stage-inner">
+                            <!-- MODE 1: Conversation-First Workflow Timeline -->
+                            <template x-if="viewMode === 'timeline'">
+                                <div>
+                                    <template x-if="selectedSession.system_prompt">
+                                        <details class="system-disclosure">
+                                            <summary x-text="'System prompt (' + formatNumber(selectedSession.system_prompt?.length || 0) + ' chars)'"></summary>
+                                            <pre x-text="selectedSession.system_prompt"></pre>
+                                        </details>
+                                    </template>
+
+                                    <template x-for="step in visibleStepsList()" :key="step.request_id">
+                                        <div>
+                                            <div class="compact-separator" x-show="step.compacted">
+                                                <span>Context compacted, session continued</span>
+                                            </div>
+
+                                            <section class="step-block">
+                                                <div class="step-meta-row">
+                                                    <div class="step-meta-left">
+                                                        <span class="step-index" x-text="'Step ' + step.index"></span>
+                                                        <span class="step-err-tag" x-show="step.status_code >= 400" x-text="formatStatus(step.status_code)"></span>
+                                                        <span class="step-cache-tag" x-show="step.from_cache">Cache hit</span>
+                                                        <span x-text="(step.provider || 'default') + ' / ' + (step.model || '-')"></span>
+                                                    </div>
+                                                    <div class="step-meta-left">
+                                                        <span x-text="formatDate(step.created_at)"></span>
+                                                        <span>&middot;</span>
+                                                        <span x-text="formatDuration(step.duration_ms)"></span>
+                                                        <span>&middot;</span>
+                                                        <span x-text="formatNumber(step.total_tokens) + ' tok'"></span>
+                                                        <span>&middot;</span>
+                                                        <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="step-log-link">Log &nearr;</a>
+                                                    </div>
+                                                </div>
+
+                                                <div class="step-flow">
+                                                    <!-- Incremental Input Messages -->
+                                                    <template x-for="(msg, idx) in (step.new_messages || [])" :key="idx">
+                                                        <div>
+                                                            <!-- Tool Output: Compact IDE-style single row -->
+                                                            <template x-if="msg.role === 'tool'">
+                                                                <details class="tool-row" style="margin-top: 0;">
+                                                                    <summary>
+                                                                        <span class="tool-summary-left">
+                                                                            <span class="tool-kind">Tool result</span>
+                                                                            <span class="tool-name" x-show="msg.tool_name" x-text="msg.tool_name"></span>
+                                                                            <span class="tool-size" style="font-family: var(--font-mono);" x-show="!msg.tool_name && msg.tool_call_id" x-text="msg.tool_call_id"></span>
+                                                                        </span>
+                                                                        <span class="tool-size" x-text="formatNumber(msg.content?.length || 0) + ' chars'"></span>
+                                                                    </summary>
+                                                                    <pre x-text="msg.content || '(empty)'"></pre>
+                                                                </details>
+                                                            </template>
+
+                                                            <!-- User / Other Input Message -->
+                                                            <template x-if="msg.role !== 'tool'">
+                                                                <div class="msg-user">
+                                                                    <div class="msg-role msg-role-user">
+                                                                        <span x-text="roleLabel(msg.role)"></span>
+                                                                        <span class="msg-role-sub" x-show="msg.content" x-text="formatNumber(msg.content?.length || 0) + ' chars'"></span>
+                                                                    </div>
+                                                                    <template x-if="msg.content">
+                                                                        <div class="msg-prose" x-text="msg.content"></div>
+                                                                    </template>
+                                                                    <template x-for="(tc, tIdx) in (msg.tool_calls || [])" :key="tIdx">
+                                                                        <details class="tool-row">
+                                                                            <summary>
+                                                                                <span class="tool-summary-left">
+                                                                                    <span class="tool-kind">Call</span>
+                                                                                    <span class="tool-name" x-text="tc.name || 'tool'"></span>
+                                                                                </span>
+                                                                                <span class="tool-size" x-text="formatNumber(tc.arguments?.length || 0) + ' chars'"></span>
+                                                                            </summary>
+                                                                            <pre x-text="formatJSONPretty(tc.arguments)"></pre>
+                                                                        </details>
+                                                                    </template>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+
+                                                    <!-- Upstream Error -->
+                                                    <template x-if="step.error_message">
+                                                        <div class="err-callout">
+                                                            <strong>Upstream error:</strong>
+                                                            <span x-text="step.error_message"></span>
+                                                        </div>
+                                                    </template>
+
+                                                    <!-- Assistant Response -->
+                                                    <template x-if="step.response_message">
+                                                        <div class="msg-assistant">
+                                                            <div class="msg-role msg-role-assistant">
+                                                                <span>Assistant</span>
+                                                                <span class="msg-role-sub" x-show="step.response_message.content" x-text="formatNumber(step.response_message.content?.length || 0) + ' chars'"></span>
+                                                                <span class="msg-role-sub" x-show="(step.response_message.tool_calls?.length || 0) > 0" x-text="(step.response_message.tool_calls?.length || 0) + ' tool call' + ((step.response_message.tool_calls?.length || 0) > 1 ? 's' : '')"></span>
+                                                            </div>
+
+                                                            <template x-if="step.response_message.reasoning">
+                                                                <details class="reasoning-row">
+                                                                    <summary x-text="'Reasoning (' + formatNumber(step.response_message.reasoning?.length || 0) + ' chars)'"></summary>
+                                                                    <pre x-text="step.response_message.reasoning"></pre>
+                                                                </details>
+                                                            </template>
+
+                                                            <template x-if="step.response_message.content">
+                                                                <div class="msg-prose" x-text="step.response_message.content"></div>
+                                                            </template>
+
+                                                            <template x-for="(tc, tIdx) in (step.response_message.tool_calls || [])" :key="tIdx">
+                                                                <details class="tool-row">
+                                                                    <summary>
+                                                                        <span class="tool-summary-left">
+                                                                            <span class="tool-kind">Call</span>
+                                                                            <span class="tool-name" x-text="tc.name || 'tool'"></span>
+                                                                        </span>
+                                                                        <span class="tool-size" x-text="formatNumber(tc.arguments?.length || 0) + ' chars'"></span>
+                                                                    </summary>
+                                                                    <pre x-text="formatJSONPretty(tc.arguments)"></pre>
+                                                                </details>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </section>
+                                        </div>
+                                    </template>
+
+                                    <!-- Progressive Load More Bar -->
+                                    <div class="load-more" x-show="(selectedSession.steps?.length || 0) > visibleSteps">
+                                        <span class="tabular-nums" x-text="`Showing ${visibleSteps} of ${selectedSession.steps?.length || 0} steps`"></span>
+                                        <button type="button" class="btn" @click="visibleSteps += 50">Load next 50</button>
+                                        <button type="button" class="btn" @click="visibleSteps = (selectedSession.steps?.length || 0)">
+                                            Show all (<span x-text="Math.max(0, (selectedSession.steps?.length || 0) - visibleSteps)"></span> more)
+                                        </button>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <!-- MODE 2: Raw JSON -->
+                            <template x-if="viewMode === 'raw'">
+                                <pre class="raw-json" x-text="JSON.stringify(selectedSession, null, 2)"></pre>
+                            </template>
+                        </div>
+                    </div>
                 </div>
-            </article>
-        </dialog>
-    </main>
-
-    <footer class="container site-footer">
-        <small style="color: var(--pico-muted-color);">menshen — Local-first AI Gateway</small>
-    </footer>
+            </template>
+        </main>
+    </div>
 
     <script>
-        function sessionsPage() {
+        function sessionsWorkspace() {
             return {
                 days: 14,
                 sessions: [],
                 loading: false,
                 searchQuery: '',
                 multiTurnOnly: true,
+                activeSessionId: '',
                 selectedSession: null,
                 detailLoading: false,
                 viewMode: 'timeline',
@@ -361,20 +337,26 @@
                 copiedTarget: '',
 
                 async init() {
-                    const sessionId = this.getSessionIdFromLocation();
+                    const urlId = this.getSessionIdFromLocation();
                     const listPromise = this.fetchSessions();
-                    if (sessionId) {
-                        await Promise.all([listPromise, this.showDetail(sessionId, false)]);
+                    if (urlId) {
+                        await Promise.all([listPromise, this.selectSession(urlId, false)]);
                     } else {
                         await listPromise;
+                        // On desktop, immediately open the most recent session so the workspace is alive.
+                        const visible = this.filteredSessions();
+                        if (window.innerWidth > 900 && visible.length > 0) {
+                            await this.selectSession(visible[0].id, false);
+                        }
                     }
 
                     window.addEventListener('popstate', async () => {
                         const id = this.getSessionIdFromLocation();
                         if (id) {
-                            await this.showDetail(id, false);
+                            await this.selectSession(id, false);
                         } else {
-                            this.closeModalOnly();
+                            this.activeSessionId = '';
+                            this.selectedSession = null;
                         }
                     });
                 },
@@ -432,13 +414,13 @@
                     return this.selectedSession.steps.slice(0, this.visibleSteps);
                 },
 
-                async showDetail(id, pushState = true) {
-                    const modal = document.getElementById('session-modal');
+                async selectSession(id, pushState = true) {
+                    if (!id) return;
+                    this.activeSessionId = id;
                     this.selectedSession = null;
                     this.detailLoading = true;
                     this.viewMode = 'timeline';
                     this.visibleSteps = 30;
-                    if (modal && !modal.open) modal.showModal();
 
                     if (pushState) {
                         const target = this.getPermalink(id);
@@ -451,28 +433,32 @@
                         const res = await fetch(`/__report/session-detail?id=${encodeURIComponent(id)}`);
                         if (!res.ok) throw new Error('HTTP ' + res.status);
                         const data = await res.json();
-                        // Freeze read-only step objects so Alpine does not recursively Proxy-wrap hundreds of steps.
                         if (Array.isArray(data.steps)) {
                             data.steps.forEach(s => Object.freeze(s));
                             Object.freeze(data.steps);
                         }
-                        this.selectedSession = data;
+                        if (this.activeSessionId === id) {
+                            this.selectedSession = data;
+                            requestAnimationFrame(() => {
+                                const scroller = document.getElementById('stage-scroll');
+                                if (scroller) scroller.scrollTop = 0;
+                            });
+                        }
                     } catch (err) {
                         console.error('Failed to fetch session detail:', err);
-                        this.selectedSession = null;
+                        if (this.activeSessionId === id) {
+                            this.selectedSession = null;
+                        }
                     } finally {
-                        this.detailLoading = false;
+                        if (this.activeSessionId === id) {
+                            this.detailLoading = false;
+                        }
                     }
                 },
 
-                closeModalOnly() {
-                    const modal = document.getElementById('session-modal');
-                    if (modal && modal.open) modal.close();
+                clearSelection() {
+                    this.activeSessionId = '';
                     this.selectedSession = null;
-                },
-
-                closeDetail() {
-                    this.closeModalOnly();
                     if (window.location.pathname !== '/sessions') {
                         window.history.pushState({}, '', '/sessions');
                     }
@@ -494,7 +480,7 @@
                     lines.push(`# ${s.title || s.id}`);
                     lines.push('');
                     lines.push(`- **Session ID**: \`${s.id}\``);
-                    lines.push(`- **Time**: ${this.formatDate(s.started_at)} → ${this.formatDate(s.last_active_at)}`);
+                    lines.push(`- **Time**: ${this.formatDate(s.started_at)} to ${this.formatDate(s.last_active_at)}`);
                     lines.push(`- **Turns**: ${s.turns} | **Tool Calls**: ${s.tool_calls} | **Compacted**: ${s.compacted_count}`);
                     lines.push(`- **Models**: ${(s.models || []).join(', ') || '-'} | **Providers**: ${(s.providers || []).join(', ') || '-'}`);
                     lines.push(`- **Tokens**: ${this.formatNumber(s.total_tokens)} (prompt: ${this.formatNumber(s.prompt_tokens)}, completion: ${this.formatNumber(s.completion_tokens)}, cached: ${this.formatNumber(s.cached_tokens)})`);
@@ -515,7 +501,7 @@
                     for (const step of (s.steps || [])) {
                         if (step.compacted) {
                             lines.push('---');
-                            lines.push('> ⚡ **Context Compacted — Session Continued**');
+                            lines.push('> **Context compacted, session continued**');
                             lines.push('---');
                             lines.push('');
                         }
@@ -524,9 +510,9 @@
                         lines.push('');
 
                         for (const msg of (step.new_messages || [])) {
-                            const roleLabel = (msg.role || 'user').toUpperCase();
+                            const roleName = this.roleLabel(msg.role);
                             if (msg.role === 'tool') {
-                                const summary = `Tool Output${msg.tool_name ? ' (' + msg.tool_name + ')' : ''}${msg.tool_call_id ? ' [' + msg.tool_call_id + ']' : ''} — ${(msg.content || '').length} chars`;
+                                const summary = `Tool output${msg.tool_name ? ' (' + msg.tool_name + ')' : ''}${msg.tool_call_id ? ' [' + msg.tool_call_id + ']' : ''} (${(msg.content || '').length} chars)`;
                                 lines.push('<details>');
                                 lines.push(`<summary>${summary}</summary>`);
                                 lines.push('');
@@ -536,7 +522,7 @@
                                 lines.push('</details>');
                                 lines.push('');
                             } else {
-                                lines.push(`### ${roleLabel}`);
+                                lines.push(`### ${roleName}`);
                                 lines.push('');
                                 if (msg.content) {
                                     lines.push(msg.content);
@@ -546,17 +532,17 @@
                         }
 
                         if (step.error_message) {
-                            lines.push(`> ❌ **Error (${step.status_code})**: ${step.error_message}`);
+                            lines.push(`> **Error (${step.status_code})**: ${step.error_message}`);
                             lines.push('');
                         }
 
                         const resp = step.response_message;
                         if (resp) {
-                            lines.push('### ASSISTANT');
+                            lines.push('### Assistant');
                             lines.push('');
                             if (resp.reasoning) {
                                 lines.push('<details>');
-                                lines.push(`<summary>Thinking / Reasoning (${resp.reasoning.length} chars)</summary>`);
+                                lines.push(`<summary>Reasoning (${resp.reasoning.length} chars)</summary>`);
                                 lines.push('');
                                 lines.push(resp.reasoning);
                                 lines.push('</details>');
@@ -568,7 +554,7 @@
                             }
                             for (const tc of (resp.tool_calls || [])) {
                                 lines.push('<details>');
-                                lines.push(`<summary>🔧 Tool Call: <code>${tc.name || 'tool'}</code></summary>`);
+                                lines.push(`<summary>Tool call: <code>${tc.name || 'tool'}</code></summary>`);
                                 lines.push('');
                                 lines.push('```json');
                                 lines.push(this.formatJSONPretty(tc.arguments));
@@ -614,26 +600,33 @@
                     URL.revokeObjectURL(url);
                 },
 
-                roleClass(role) {
-                    if (role === 'assistant' || role === 'user' || role === 'tool' || role === 'system') return role;
-                    return 'user';
-                },
-
-                statusBadgeClass(code) {
-                    if (code >= 200 && code < 300) return 'badge badge-status-ok';
-                    if (code === 499) return 'badge badge-status-canceled';
-                    return 'badge badge-status-err';
+                roleLabel(role) {
+                    const map = { user: 'User', assistant: 'Assistant', tool: 'Tool', system: 'System' };
+                    return map[role] || (role ? role.charAt(0).toUpperCase() + role.slice(1) : 'User');
                 },
 
                 formatStatus(code) {
-                    return code === 499 ? '499 Canceled' : String(code || '-');
+                    return code === 499 ? '499 Canceled' : `HTTP ${code || '-'}`;
                 },
 
                 formatDate(ts) {
                     if (!ts) return '-';
                     const d = new Date(ts);
                     const pad = n => String(n).padStart(2, '0');
-                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                },
+
+                formatRelativeTime(ts) {
+                    if (!ts) return '-';
+                    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+                    if (diffSec < 60) return 'now';
+                    const min = Math.floor(diffSec / 60);
+                    if (min < 60) return `${min}m ago`;
+                    const hr = Math.floor(min / 60);
+                    if (hr < 24) return `${hr}h ago`;
+                    const d = Math.floor(hr / 24);
+                    if (d < 30) return `${d}d ago`;
+                    return this.formatDate(ts).slice(5, 10);
                 },
 
                 formatDuration(ms) {
@@ -643,15 +636,11 @@
                     return `${(ms / 60000).toFixed(1)}m`;
                 },
 
-                formatSpan(ms) {
-                    if (!ms || ms < 1000) return '<1s';
-                    const sec = Math.floor(ms / 1000);
-                    if (sec < 60) return `${sec}s`;
-                    const min = Math.floor(sec / 60);
-                    if (min < 60) return `${min}m`;
-                    const hr = Math.floor(min / 60);
-                    if (hr < 24) return `${hr}h ${min % 60}m`;
-                    return `${Math.floor(hr / 24)}d ${hr % 24}h`;
+                formatCompactTokens(n) {
+                    n = n || 0;
+                    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M tok`;
+                    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k tok`;
+                    return `${n} tok`;
                 },
 
                 formatNumber(n) {

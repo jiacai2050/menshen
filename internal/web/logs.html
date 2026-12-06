@@ -3,370 +3,335 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Audit Logs - menshen</title>
-    <link rel="stylesheet" href="/assets/pico.min.css">
+    <title>Audit Logs | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
     <script defer src="/assets/alpine.min.js"></script>
 </head>
 <body x-data="logsPage()" @keyup.escape.window="closeDetail()">
-    <header class="container site-header">
-        <nav>
-            <ul>
-                <li><strong class="nav-brand">门神 menshen</strong></li>
-                <li><a href="/" class="nav-item">Overview</a></li>
-                <li><a href="/sessions" class="nav-item">Sessions</a></li>
-                <li><a href="/logs" class="nav-item active">Audit Logs</a></li>
-            </ul>
-            <ul>
-                <li><a href="https://github.com/jiacai2050/menshen" target="_blank" class="secondary">GitHub</a></li>
-            </ul>
-        </nav>
+    <!-- Shared Single-Line Top Navigation -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <a href="/" class="brand">
+                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+                    <line x1="12" y1="7" x2="12" y2="17"/>
+                    <line x1="9" y1="12" x2="9.01" y2="12"/>
+                    <line x1="15" y1="12" x2="15.01" y2="12"/>
+                </svg>
+                <span>门神 menshen</span>
+            </a>
+            <nav class="nav-links" aria-label="Primary">
+                <a href="/" class="nav-link">Overview</a>
+                <a href="/sessions" class="nav-link">Sessions</a>
+                <a href="/logs" class="nav-link active">Audit Logs</a>
+            </nav>
+        </div>
+
+        <div class="topbar-right">
+            <select class="period-select" aria-label="Time window" x-model="days" @change="fetchLogs()">
+                <option value="7">Last 7 days</option>
+                <option value="14">Last 14 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+            </select>
+            <a href="https://github.com/jiacai2050/menshen" target="_blank" class="topbar-ext">GitHub</a>
+        </div>
     </header>
 
-    <main class="container">
-        <!-- Filter Bar -->
-        <div class="filter-bar">
-            <!-- Period Selector -->
-            <div>
-                <select x-model="days" @change="fetchLogs()">
-                    <option value="7">Last 7 Days</option>
-                    <option value="14">Last 14 Days</option>
-                    <option value="30">Last 30 Days</option>
-                    <option value="90">Last 90 Days</option>
-                </select>
-            </div>
+    <main class="console-main" style="max-width: 1480px;">
+        <!-- LIST VIEW -->
+        <div x-show="!activeLogId">
+            <!-- Filter Toolbar -->
+            <div class="logs-toolbar">
+                <div class="search-wrap">
+                    <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <input type="search" class="search-input" aria-label="Filter logs" placeholder="Filter by request ID, model, provider, path, or preview..." x-model="searchQuery">
+                </div>
 
-            <!-- Search Box -->
-            <div>
-                <input type="search" placeholder="Filter by Request ID, Model, Provider, Path, or Preview..." x-model="searchQuery">
-            </div>
-
-            <!-- Status Filter -->
-            <div>
-                <select x-model="statusFilter">
-                    <option value="all">All Statuses</option>
+                <select class="period-select" aria-label="Status filter" style="height: 34px;" x-model="statusFilter">
+                    <option value="all">All statuses</option>
                     <option value="2xx">2xx Success</option>
-                    <option value="499">499 Client Canceled</option>
+                    <option value="499">499 Canceled</option>
                     <option value="4xx">4xx Errors</option>
                     <option value="5xx">5xx Errors</option>
                 </select>
-            </div>
 
-            <!-- Refresh Button -->
-            <div>
-                <button class="secondary" @click="fetchLogs()" :disabled="loading" style="display: flex; align-items: center; gap: 0.3rem;">
-                    <span x-show="!loading">🔄 Refresh</span>
-                    <span x-show="loading">Loading...</span>
+                <button type="button" class="btn" style="height: 34px;" @click="fetchLogs()" :disabled="loading">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                        <polyline points="21 3 21 9 15 9"/>
+                    </svg>
+                    <span x-text="loading ? 'Loading...' : 'Refresh'"></span>
                 </button>
             </div>
+
+            <!-- Summary Row -->
+            <div class="logs-summary">
+                <div>
+                    Showing <strong style="color: var(--ink-primary);" x-text="filteredLogs().length"></strong> of <strong style="color: var(--ink-primary);" x-text="logs.length"></strong> records
+                    <span x-show="searchQuery || statusFilter !== 'all'">(filtered)</span>
+                </div>
+                <div>Click any row to inspect the full exchange</div>
+            </div>
+
+            <!-- Audit Logs Table -->
+            <div class="panel">
+                <div style="overflow-x: auto;">
+                    <table class="data-table" style="table-layout: fixed;">
+                        <colgroup>
+                            <col style="width: 152px;">
+                            <col>
+                            <col style="width: 150px;">
+                            <col style="width: 64px;">
+                            <col style="width: 74px;">
+                            <col style="width: 80px;">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th style="padding-right: 0.5rem;">Time</th>
+                                <th style="padding-left: 0.5rem; padding-right: 0.5rem;">Prompt</th>
+                                <th style="padding-left: 0.5rem; padding-right: 0.5rem;">Model / Provider</th>
+                                <th style="padding-left: 0.4rem; padding-right: 0.4rem; text-align: center;">Status</th>
+                                <th class="num-col" style="padding-left: 0.4rem; padding-right: 0.4rem;">Latency</th>
+                                <th class="num-col" style="padding-left: 0.4rem;">Tokens</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-if="filteredLogs().length === 0 && !loading">
+                                <tr>
+                                    <td colspan="6" style="text-align: center; color: var(--ink-muted); padding: 2.5rem;">
+                                        No matching audit logs found
+                                    </td>
+                                </tr>
+                            </template>
+                            <template x-for="log in filteredLogs()" :key="log.id">
+                                <tr class="clickable" @click="showDetail(log.id)">
+                                    <td class="tabular-nums" style="padding-right: 0.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                        <a :href="getPermalink(log.id)" @click.prevent.stop="showDetail(log.id)" class="step-log-link" style="color: var(--ink-primary);" x-text="formatDate(log.created_at)"></a>
+                                    </td>
+                                    <td style="padding-left: 0.5rem; padding-right: 0.5rem;">
+                                        <div class="prompt-cell">
+                                            <span class="msg-count-tag" :title="getReqMsgCount(log) + ' message(s)'" x-text="getReqMsgCount(log)"></span>
+                                            <span class="prompt-preview" :title="log.request_preview" x-text="formatPreview(log.request_preview)"></span>
+                                        </div>
+                                    </td>
+                                    <td style="padding-left: 0.5rem; padding-right: 0.5rem;">
+                                        <div style="font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="log.model || '-'" x-text="log.model || '-'"></div>
+                                        <div style="font-size: 0.75rem; color: var(--ink-muted); font-family: var(--font-mono); line-height: 1.3; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="log.provider || 'default'" x-text="log.provider || 'default'"></div>
+                                    </td>
+                                    <td style="padding-left: 0.4rem; padding-right: 0.4rem; text-align: center; white-space: nowrap;">
+                                        <span :class="statusBadgeClass(log.status_code)" x-text="formatStatus(log.status_code)"></span>
+                                    </td>
+                                    <td class="num-col" style="padding-left: 0.4rem; padding-right: 0.4rem; color: var(--ink-secondary);" x-text="formatDuration(log.duration_ms)"></td>
+                                    <td class="num-col" style="padding-left: 0.4rem; font-weight: 500;" x-text="formatNumber(log.total_tokens)"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
-        <!-- Summary Row -->
-        <div class="stats-summary">
-            <div>
-                Showing <strong x-text="filteredLogs().length"></strong> of <strong x-text="logs.length"></strong> records
-                <span x-show="searchQuery || statusFilter !== 'all'" class="secondary">(filtered)</span>
-            </div>
-            <div class="secondary" style="font-size: 0.75rem;">
-                Tip: Click any row or link to open fixed permalink
-            </div>
-        </div>
+        <!-- FULL-PAGE DETAIL VIEW (No modal popup, opens cleanly in-page or in new tab) -->
+        <div x-show="activeLogId" x-cloak>
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem;">
+                <div style="display: flex; align-items: center; gap: 0.75rem; min-width: 0;">
+                    <button type="button" class="btn" @click="closeDetail()">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
+                        </svg>
+                        <span>All logs</span>
+                    </button>
+                    <h1 class="stage-title" style="margin: 0;">Exchange detail</h1>
+                    <span x-show="selectedLog" :class="statusBadgeClass(selectedLog?.status_code)" x-text="formatStatus(selectedLog?.status_code)"></span>
+                    <span x-show="selectedLog" style="color: var(--ink-secondary); font-family: var(--font-mono); font-size: var(--text-sm);" x-text="selectedLog?.provider || 'default'"></span>
+                </div>
 
-        <!-- Logs Table -->
-        <figure class="log-table">
-            <table role="grid">
-                <thead>
-                    <tr>
-                        <th style="width: 13%">Time</th>
-                        <th style="width: 10%">Provider</th>
-                        <th style="width: 13%">Model</th>
-                        <th style="width: 8%">Status</th>
-                        <th style="width: 8%">Latency</th>
-                        <th style="width: 9%">Tokens</th>
-                        <th>Prompt</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template x-if="filteredLogs().length === 0 && !loading">
-                        <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 2rem;">No matching audit logs found</td></tr>
-                    </template>
-                    <template x-for="log in filteredLogs()" :key="log.id">
-                        <tr class="log-row" @click="showDetail(log.id)">
-                            <td style="font-size: 0.75rem; white-space: nowrap;">
-                                <a :href="getPermalink(log.id)" @click.prevent="showDetail(log.id)" class="log-permalink" x-text="formatDate(log.created_at)"></a>
-                            </td>
-                            <td>
-                                <span class="badge badge-provider" x-text="log.provider || 'default'"></span>
-                            </td>
-                            <td>
-                                <span style="font-weight: 500;" x-text="log.model || '-'"></span>
-                            </td>
-                            <td>
-                                <span :class="statusBadgeClass(log.status_code)" x-text="formatStatus(log.status_code)"></span>
-                            </td>
-                            <td style="white-space: nowrap; font-size: 0.78rem;" x-text="formatDuration(log.duration_ms)"></td>
-                            <td style="font-weight: 500;" x-text="formatNumber(log.total_tokens)"></td>
-                            <td>
-                                <div class="msg-col-cell">
-                                    <span class="badge badge-msg-req" :title="getReqMsgCount(log) + ' message(s)'" x-text="getReqMsgCount(log)"></span>
-                                    <span class="msg-preview-text" :title="log.request_preview" x-text="formatPreview(log.request_preview)"></span>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
-        </figure>
+                <div class="stage-actions" x-show="selectedLog">
+                    <button type="button" class="btn" @click="copyText(selectedLog?.id, 'id')">
+                        <span x-text="copiedTarget === 'id' ? 'Copied ID' : 'Copy ID'"></span>
+                    </button>
+                    <button type="button" class="btn" @click="copyPermalink()">
+                        <span x-text="copiedTarget === 'link' ? 'Copied link' : 'Copy link'"></span>
+                    </button>
+                </div>
+            </div>
 
-        <!-- Log Detail Modal (Unfolds Message Content, Supports Full Download and Permalink) -->
-        <dialog id="log-modal" @click.self="closeDetail()">
-            <article>
-                <header style="margin-bottom: 0.6rem;">
-                    <a href="#close" aria-label="Close" class="close" @click.prevent="closeDetail()"></a>
-                    <div style="display: flex; align-items: center; gap: 0.6rem;">
-                        <strong style="font-size: 1rem;">Exchange Detail</strong>
-                        <span class="badge badge-provider" x-text="selectedLog?.provider || 'default'"></span>
-                        <span :class="statusBadgeClass(selectedLog?.status_code)" x-text="formatStatus(selectedLog?.status_code)"></span>
+            <div x-show="detailLoading" style="text-align: center; padding: 3rem; color: var(--ink-muted);">
+                Loading exchange detail...
+            </div>
+
+            <div class="panel" x-show="!detailLoading && selectedLog">
+                <!-- Metadata Strip -->
+                <div class="dialog-meta-bar">
+                    <span style="font-family: var(--font-mono); color: var(--ink-primary);" x-text="selectedLog?.id"></span>
+                    <span class="sep">&middot;</span>
+                    <span x-text="formatDate(selectedLog?.created_at)"></span>
+                    <span class="sep">&middot;</span>
+                    <span x-text="(selectedLog?.model || '-') + ' (' + (selectedLog?.path || '') + ')'"></span>
+                    <span class="sep">&middot;</span>
+                    <span x-text="formatDuration(selectedLog?.duration_ms) + ' · ' + formatNumber(selectedLog?.total_tokens) + ' tokens'"></span>
+                    <span class="sep">&middot;</span>
+                    <span>Raw size: <strong style="color: var(--ink-primary);" x-text="formatBytes(currentBodyLength())"></strong></span>
+                </div>
+
+                <!-- Tabs & Actions Bar -->
+                <div class="dialog-actions-bar">
+                    <div class="segmented" role="tablist">
+                        <button type="button" role="tab" :class="activeBodyTab === 'request' ? 'active' : ''" @click="activeBodyTab = 'request'">
+                            Request (<span x-text="formatBytes(selectedLog?.request_body?.length || 0)"></span>)
+                        </button>
+                        <button type="button" role="tab" :class="activeBodyTab === 'response' ? 'active' : ''" @click="activeBodyTab = 'response'">
+                            Response (<span x-text="formatBytes(selectedLog?.response_body?.length || 0)"></span>)
+                        </button>
                     </div>
-                </header>
 
-                <!-- Metadata Grid -->
-                <div class="modal-meta-grid">
-                    <div>
-                        <div class="meta-label">Request ID & Permalink</div>
-                        <div class="meta-val" style="font-family: monospace; font-size: 0.75rem; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;">
-                            <span x-text="selectedLog?.id"></span>
-                            <button class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;" @click="copyText(selectedLog?.id, 'id')">
-                                <span x-text="copiedTarget === 'id' ? '✓ Copied ID' : 'Copy ID'"></span>
-                            </button>
-                            <button class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;" @click="copyPermalink()">
-                                <span x-text="copiedTarget === 'link' ? '✓ Copied Link' : '🔗 Copy Link'"></span>
-                            </button>
-                            <a :href="selectedLog ? getPermalink(selectedLog.id) : '#'" target="_blank" class="viewer-btn" style="padding: 1px 5px; font-size: 0.65rem;">
-                                ↗ Open Tab
-                            </a>
+                    <div class="stage-actions">
+                        <div class="segmented" role="tablist">
+                            <button type="button" role="tab" :class="viewMode === 'messages' ? 'active' : ''" @click="viewMode = 'messages'">Messages</button>
+                            <button type="button" role="tab" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">Raw JSON</button>
                         </div>
-                    </div>
-                    <div>
-                        <div class="meta-label">Time</div>
-                        <div class="meta-val" x-text="formatDate(selectedLog?.created_at)"></div>
-                    </div>
-                    <div>
-                        <div class="meta-label">Model / Path</div>
-                        <div class="meta-val"><span x-text="selectedLog?.model || '-'"></span> <small class="secondary" x-text="selectedLog?.path"></small></div>
-                    </div>
-                    <div>
-                        <div class="meta-label">Latency / Tokens</div>
-                        <div class="meta-val"><span x-text="formatDuration(selectedLog?.duration_ms)"></span> &bull; <span x-text="formatNumber(selectedLog?.total_tokens) + ' tokens'"></span></div>
+                        <button type="button" class="btn" @click="copyCurrentContent()">
+                            <span x-text="copiedTarget === 'content' ? 'Copied' : 'Copy'"></span>
+                        </button>
+                        <button type="button" class="btn btn-primary" @click="downloadCurrentBody()">Download JSON</button>
                     </div>
                 </div>
 
-                <!-- Tab & Action Switcher Bar -->
-                <div class="tab-action-bar">
-                    <!-- Body Tab Switcher -->
-                    <div class="body-tabs">
-                        <button class="body-tab-btn" :class="activeBodyTab === 'request' ? 'active' : ''" @click="activeBodyTab = 'request'">
-                            Request Messages
-                            <span class="badge badge-size" x-text="formatBytes(selectedLog?.request_body?.length || 0)"></span>
-                        </button>
-                        <button class="body-tab-btn" :class="activeBodyTab === 'response' ? 'active' : ''" @click="activeBodyTab = 'response'">
-                            Response Message
-                            <span class="badge badge-size" x-text="formatBytes(selectedLog?.response_body?.length || 0)"></span>
-                        </button>
+                <!-- Body Content -->
+                <div style="padding: 1.25rem;">
+                    <div x-show="currentBodyIsLarge() && !forceFullRender" class="large-banner">
+                        <span>Large payload (<strong x-text="formatBytes(currentBodyLength())"></strong>): preview limit active for smooth rendering.</span>
+                        <button type="button" class="btn" @click="forceFullRender = true">Render full text</button>
                     </div>
 
-                    <!-- Actions -->
-                    <div class="tab-right-actions">
-                        <!-- View Mode Toggle: Messages vs Raw JSON -->
-                        <button class="viewer-btn" :class="viewMode === 'messages' ? 'active' : ''" @click="viewMode = 'messages'">
-                            💬 Messages
-                        </button>
-                        <button class="viewer-btn" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">
-                            { } Raw JSON
-                        </button>
-
-                        <!-- Copy Button -->
-                        <button class="viewer-btn" @click="copyCurrentContent()">
-                            <span x-text="copiedTarget === 'content' ? '✓ Copied!' : '📋 Copy Content'"></span>
-                        </button>
-
-                        <!-- Download JSON File Button -->
-                        <button class="viewer-btn" @click="downloadCurrentBody()">
-                            💾 Download JSON
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Scrollable Body Content -->
-                <div class="modal-body-scroll">
-                    <!-- Large Body Alert -->
-                    <div x-show="currentBodyIsLarge() && !forceFullRender" class="large-alert">
-                        <div>
-                            ⚠️ <strong>Large Payload (<span x-text="formatBytes(currentBodyLength())"></span>)</strong>: Safe preview limit active to maintain smoothness.
-                        </div>
-                        <div style="display: flex; gap: 0.4rem;">
-                            <button class="viewer-btn" @click="forceFullRender = true">⚡ Render Full Text</button>
-                        </div>
-                    </div>
-
-                    <!-- MODE 1: Unfolded Messages View (Default) -->
+                    <!-- MODE 1: Messages View -->
                     <template x-if="viewMode === 'messages'">
                         <div>
-                            <!-- TAB A: REQUEST MESSAGES -->
+                            <!-- REQUEST TAB -->
                             <div x-show="activeBodyTab === 'request'">
-                                <!-- Request Parameters Pill Bar -->
                                 <template x-if="parsedRequest.paramsList.length > 0">
-                                    <div class="params-bar">
-                                        <strong style="color: var(--text-secondary); margin-right: 2px;">Params:</strong>
+                                    <div class="params-strip">
                                         <template x-for="p in parsedRequest.paramsList" :key="p.key">
-                                            <span class="param-tag">
-                                                <span style="color: var(--text-muted);" x-text="p.key + ':'"></span>
-                                                <strong x-text="p.value"></strong>
-                                            </span>
+                                            <span class="param-item" x-text="p.key + ': ' + p.value"></span>
                                         </template>
                                     </div>
                                 </template>
 
-                                <!-- Unfolded Message Cards -->
                                 <template x-if="parsedRequest.messages && parsedRequest.messages.length > 0">
                                     <div>
-                                        <div class="msg-list-toolbar" x-show="parsedRequest.messages.length > 1">
-                                            <span class="secondary" style="font-size: 0.74rem;" x-text="parsedRequest.messages.length + ' messages in thread'"></span>
-                                            <div style="display: flex; gap: 0.35rem;">
-                                                <button type="button" class="viewer-btn" style="padding: 1px 8px; font-size: 0.7rem;" @click="setAllMessagesCollapsed(false)">▼ Expand All</button>
-                                                <button type="button" class="viewer-btn" style="padding: 1px 8px; font-size: 0.7rem;" @click="setAllMessagesCollapsed(true)">▲ Collapse All</button>
+                                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; font-size: var(--text-sm); color: var(--ink-muted);" x-show="parsedRequest.messages.length > 1">
+                                            <span x-text="parsedRequest.messages.length + ' messages in request'"></span>
+                                            <div style="display: flex; gap: 0.4rem;">
+                                                <button type="button" class="btn" style="height: 26px; padding: 0 0.55rem;" @click="setAllMessagesCollapsed(false)">Expand all</button>
+                                                <button type="button" class="btn" style="height: 26px; padding: 0 0.55rem;" @click="setAllMessagesCollapsed(true)">Collapse all</button>
                                             </div>
                                         </div>
-                                        <div class="msg-list">
-                                            <template x-for="(msg, idx) in parsedRequest.messages" :key="idx">
-                                                <div class="msg-card" :class="msg._collapsed ? 'collapsed' : ''">
-                                                    <div class="msg-header" @click="msg._collapsed = !msg._collapsed" title="Click to collapse / expand">
-                                                        <div class="msg-header-left">
-                                                            <span :class="'msg-role-badge msg-role-' + (msg.role || 'user')" x-text="msg.role"></span>
-                                                            <template x-if="msg.content && msg.content.length > 0">
-                                                                <span class="secondary" style="font-size: 0.72rem;" x-text="formatNumber(msg.content.length) + ' chars'"></span>
-                                                            </template>
-                                                            <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
-                                                                <span class="badge badge-tool-call" x-text="msg.tool_calls.length + ' tool call' + (msg.tool_calls.length > 1 ? 's' : '')"></span>
-                                                            </template>
-                                                            <template x-if="!msg.content && (!msg.tool_calls || msg.tool_calls.length === 0)">
-                                                                <span class="secondary" style="font-size: 0.72rem;">0 chars</span>
-                                                            </template>
+
+                                        <div class="step-flow" style="padding: 0;">
+                                            <template x-for="(msg, idx) in parsedRequest.messages.slice(0, visibleReqMessages)" :key="idx">
+                                                <div class="step-block" style="margin-bottom: 0;">
+                                                    <div class="step-meta-row" style="cursor: pointer;" @click="msg._collapsed = !msg._collapsed">
+                                                        <div class="step-meta-left">
+                                                            <span class="msg-role" style="margin: 0;" :class="'msg-role-' + (msg.role || 'user')" x-text="msg.role"></span>
+                                                            <span x-show="(msg.content?.length || 0) > 0" x-text="formatNumber(msg.content?.length || 0) + ' chars'"></span>
+                                                            <span x-show="(msg.tool_calls?.length || 0) > 0" x-text="(msg.tool_calls?.length || 0) + ' tool call' + ((msg.tool_calls?.length || 0) > 1 ? 's' : '')"></span>
                                                         </div>
-                                                        <div style="display: flex; align-items: center; gap: 0.4rem;">
-                                                            <button class="viewer-btn" style="padding: 1px 6px; font-size: 0.68rem;" @click.stop="copyText(msg.content, 'msg-' + idx)">
-                                                                <span x-text="copiedTarget === ('msg-' + idx) ? '✓ Copied' : 'Copy'"></span>
+                                                        <div class="step-meta-left">
+                                                            <button type="button" class="btn" style="height: 24px; padding: 0 0.5rem; font-size: 0.78rem;" @click.stop="copyText(msg.content, 'msg-' + idx)">
+                                                                <span x-text="copiedTarget === ('msg-' + idx) ? 'Copied' : 'Copy'"></span>
                                                             </button>
-                                                            <span class="msg-toggle-icon" x-text="msg._collapsed ? '▼' : '▲'"></span>
+                                                            <span x-text="msg._collapsed ? 'Show' : 'Hide'"></span>
                                                         </div>
                                                     </div>
-                                                    <div x-show="!msg._collapsed">
-                                                        <div class="msg-content" x-text="msg.content"></div>
-                                                        <!-- If tool calls present -->
-                                                        <template x-if="msg.tool_calls">
-                                                            <div class="tool-call-box">
-                                                                <strong>Tool Calls:</strong>
-                                                                <pre style="margin: 4px 0 0 0; background: none; padding: 0; font-size: 0.72rem;" x-text="JSON.stringify(msg.tool_calls, null, 2)"></pre>
-                                                            </div>
-                                                        </template>
-                                                    </div>
+                                                    <template x-if="!msg._collapsed">
+                                                        <div style="padding: 0.85rem 1rem;">
+                                                            <div class="msg-prose" x-text="msg.content"></div>
+                                                            <template x-if="msg.tool_calls">
+                                                                <details class="tool-row" open>
+                                                                    <summary>
+                                                                        <span class="tool-kind">Tool calls</span>
+                                                                        <span class="tool-size" x-text="msg.tool_calls?.length || 0"></span>
+                                                                    </summary>
+                                                                    <pre x-text="JSON.stringify(msg.tool_calls, null, 2)"></pre>
+                                                                </details>
+                                                            </template>
+                                                        </div>
+                                                    </template>
                                                 </div>
                                             </template>
+                                        </div>
+
+                                        <div class="load-more" x-show="(parsedRequest.messages?.length || 0) > visibleReqMessages">
+                                            <span class="tabular-nums" x-text="`Showing ${visibleReqMessages} of ${parsedRequest.messages?.length || 0} messages`"></span>
+                                            <button type="button" class="btn" @click="visibleReqMessages += 50">Show 50 more</button>
+                                            <button type="button" class="btn" @click="visibleReqMessages = (parsedRequest.messages?.length || 0)">
+                                                Show all (<span x-text="Math.max(0, (parsedRequest.messages?.length || 0) - visibleReqMessages)"></span> more)
+                                            </button>
                                         </div>
                                     </div>
                                 </template>
 
-                                <!-- Legacy Prompt format or Non-Chat -->
                                 <template x-if="!parsedRequest.messages || parsedRequest.messages.length === 0">
-                                    <div>
-                                        <div class="msg-card" :class="parsedRequest._promptCollapsed ? 'collapsed' : ''">
-                                            <div class="msg-header" @click="parsedRequest._promptCollapsed = !parsedRequest._promptCollapsed" title="Click to collapse / expand">
-                                                <div class="msg-header-left">
-                                                    <span class="msg-role-badge msg-role-user">PROMPT</span>
-                                                    <span class="secondary" style="font-size: 0.72rem;" x-text="formatNumber((parsedRequest.prompt || parsedRequest.rawText || '').length) + ' chars'"></span>
-                                                </div>
-                                                <div style="display: flex; align-items: center; gap: 0.4rem;">
-                                                    <button class="viewer-btn" style="padding: 1px 6px; font-size: 0.68rem;" @click.stop="copyText(parsedRequest.prompt || parsedRequest.rawText, 'req-prompt')">
-                                                        <span x-text="copiedTarget === 'req-prompt' ? '✓ Copied' : 'Copy'"></span>
-                                                    </button>
-                                                    <span class="msg-toggle-icon" x-text="parsedRequest._promptCollapsed ? '▼' : '▲'"></span>
-                                                </div>
-                                            </div>
-                                            <div x-show="!parsedRequest._promptCollapsed">
-                                                <div class="msg-content" x-text="parsedRequest.prompt || parsedRequest.rawText || '(Empty Request Body)'"></div>
-                                            </div>
+                                    <div class="step-block">
+                                        <div class="step-meta-row" style="cursor: pointer;" @click="parsedRequest._promptCollapsed = !parsedRequest._promptCollapsed">
+                                            <span class="msg-role msg-role-user" style="margin: 0;">Prompt</span>
+                                            <button type="button" class="btn" style="height: 24px; padding: 0 0.5rem;" @click.stop="copyText(parsedRequest.prompt || parsedRequest.rawText, 'req-prompt')">
+                                                <span x-text="copiedTarget === 'req-prompt' ? 'Copied' : 'Copy'"></span>
+                                            </button>
+                                        </div>
+                                        <div x-show="!parsedRequest._promptCollapsed" style="padding: 0.85rem 1rem;">
+                                            <div class="msg-prose" x-text="parsedRequest.prompt || parsedRequest.rawText || '(Empty request body)'"></div>
                                         </div>
                                     </div>
                                 </template>
                             </div>
 
-                            <!-- TAB B: RESPONSE MESSAGE -->
+                            <!-- RESPONSE TAB -->
                             <div x-show="activeBodyTab === 'response'">
-                                <!-- Error Alert if status >= 400 or error body -->
                                 <template x-if="parsedResponse.error">
-                                    <div class="error-card">
-                                        <strong>⚠️ Response Error:</strong>
-                                        <div style="margin-top: 4px; font-family: monospace;" x-text="parsedResponse.error"></div>
+                                    <div class="err-callout" style="margin-bottom: 0.9rem;">
+                                        <strong>Response error:</strong>
+                                        <div style="margin-top: 4px; font-family: var(--font-mono);" x-text="parsedResponse.error"></div>
                                     </div>
                                 </template>
 
-                                <!-- Reasoning / Thinking Process (DeepSeek-R1, OpenAI o1/o3) -->
                                 <template x-if="parsedResponse.reasoning">
-                                    <div class="reasoning-card">
-                                        <div class="reasoning-header" @click="showReasoning = !showReasoning">
-                                            <div style="display: flex; align-items: center; gap: 0.4rem;">
-                                                <span>🧠</span>
-                                                <span>Thinking Process / Reasoning (<span x-text="formatNumber(parsedResponse.reasoning.length)"></span> chars)</span>
-                                            </div>
-                                            <span style="font-size: 0.7rem;" x-text="showReasoning ? '▲ Collapse' : '▼ Expand'"></span>
-                                        </div>
-                                        <div class="reasoning-content" x-show="showReasoning" x-text="parsedResponse.reasoning"></div>
-                                    </div>
+                                    <details class="reasoning-row" :open="showReasoning">
+                                        <summary @click.prevent="showReasoning = !showReasoning" x-text="'Reasoning (' + formatNumber(parsedResponse.reasoning?.length || 0) + ' chars)'"></summary>
+                                        <pre x-text="parsedResponse.reasoning"></pre>
+                                    </details>
                                 </template>
 
-                                <!-- Assistant Response Message Card -->
-                                <div class="msg-card" :class="parsedResponse._collapsed ? 'collapsed' : ''">
-                                    <div class="msg-header" @click="parsedResponse._collapsed = !parsedResponse._collapsed" title="Click to collapse / expand">
-                                        <div class="msg-header-left">
-                                            <span class="msg-role-badge msg-role-assistant" x-text="parsedResponse.role || 'ASSISTANT'"></span>
-                                            <template x-if="parsedResponse.isStream">
-                                                <span class="badge badge-stream">⚡ SSE Reconstructed</span>
-                                            </template>
-                                            <template x-if="parsedResponse.finishReason">
-                                                <span class="secondary" style="font-size: 0.72rem;" x-text="'finish: ' + parsedResponse.finishReason"></span>
-                                            </template>
-                                            <template x-if="parsedResponse.content && parsedResponse.content.length > 0">
-                                                <span class="secondary" style="font-size: 0.72rem;" x-text="formatNumber(parsedResponse.content.length) + ' chars'"></span>
-                                            </template>
-                                            <template x-if="parsedResponse.tool_calls && parsedResponse.tool_calls.length > 0">
-                                                <span class="badge badge-tool-call" x-text="parsedResponse.tool_calls.length + ' tool call' + (parsedResponse.tool_calls.length > 1 ? 's' : '')"></span>
-                                            </template>
-                                            <template x-if="!parsedResponse.content && (!parsedResponse.tool_calls || parsedResponse.tool_calls.length === 0)">
-                                                <span class="secondary" style="font-size: 0.72rem;">0 chars</span>
-                                            </template>
+                                <div class="step-block">
+                                    <div class="step-meta-row" style="cursor: pointer;" @click="parsedResponse._collapsed = !parsedResponse._collapsed">
+                                        <div class="step-meta-left">
+                                            <span class="msg-role msg-role-assistant" style="margin: 0;" x-text="parsedResponse.role || 'assistant'"></span>
+                                            <span class="step-cache-tag" x-show="parsedResponse.isStream">SSE reconstructed</span>
+                                            <span x-show="parsedResponse.finishReason" x-text="'finish: ' + parsedResponse.finishReason"></span>
+                                            <span x-show="(parsedResponse.content?.length || 0) > 0" x-text="formatNumber(parsedResponse.content?.length || 0) + ' chars'"></span>
                                         </div>
-                                        <div style="display: flex; align-items: center; gap: 0.4rem;">
-                                            <button class="viewer-btn" style="padding: 1px 6px; font-size: 0.68rem;" @click.stop="copyText(parsedResponse.content || JSON.stringify(parsedResponse.tool_calls, null, 2), 'resp-msg')">
-                                                <span x-text="copiedTarget === 'resp-msg' ? '✓ Copied' : 'Copy'"></span>
-                                            </button>
-                                            <span class="msg-toggle-icon" x-text="parsedResponse._collapsed ? '▼' : '▲'"></span>
-                                        </div>
+                                        <button type="button" class="btn" style="height: 24px; padding: 0 0.5rem;" @click.stop="copyText(parsedResponse.content || JSON.stringify(parsedResponse.tool_calls, null, 2), 'resp-msg')">
+                                            <span x-text="copiedTarget === 'resp-msg' ? 'Copied' : 'Copy'"></span>
+                                        </button>
                                     </div>
-
-                                    <div x-show="!parsedResponse._collapsed">
+                                    <div x-show="!parsedResponse._collapsed" style="padding: 0.85rem 1rem;">
                                         <template x-if="parsedResponse.content">
-                                            <div class="msg-content" x-text="parsedResponse.content"></div>
+                                            <div class="msg-prose" x-text="parsedResponse.content"></div>
                                         </template>
                                         <template x-if="!parsedResponse.content && (!parsedResponse.tool_calls || parsedResponse.tool_calls.length === 0)">
-                                            <div class="msg-content" style="color: var(--text-muted); font-style: italic;" x-text="parsedResponse.error ? '' : '(Empty Response Body)'"></div>
+                                            <div class="msg-prose" style="color: var(--ink-muted);" x-text="parsedResponse.error ? '' : '(Empty response body)'"></div>
                                         </template>
-
-                                        <!-- If tool calls in response -->
                                         <template x-if="parsedResponse.tool_calls && parsedResponse.tool_calls.length > 0">
-                                            <div class="tool-call-box">
-                                                <strong>Tool Calls:</strong>
-                                                <pre style="margin: 4px 0 0 0; background: none; padding: 0; font-size: 0.72rem;" x-text="JSON.stringify(parsedResponse.tool_calls, null, 2)"></pre>
-                                            </div>
+                                            <details class="tool-row" open>
+                                                <summary>
+                                                    <span class="tool-kind">Tool calls</span>
+                                                    <span class="tool-size" x-text="parsedResponse.tool_calls?.length || 0"></span>
+                                                </summary>
+                                                <pre x-text="JSON.stringify(parsedResponse.tool_calls, null, 2)"></pre>
+                                            </details>
                                         </template>
                                     </div>
                                 </div>
@@ -374,41 +339,23 @@
                         </div>
                     </template>
 
-                    <!-- MODE 2: Raw JSON View (Secondary/Fallback) -->
+                    <!-- MODE 2: Raw JSON -->
                     <template x-if="viewMode === 'raw'">
                         <div>
-                            <div style="display: flex; justify-content: flex-end; margin-bottom: 0.4rem;">
-                                <button class="viewer-btn" @click="wrapLines = !wrapLines" x-text="wrapLines ? 'Unwrap Lines' : 'Wrap Lines'"></button>
+                            <div style="display: flex; justify-content: flex-end; margin-bottom: 0.5rem;">
+                                <button type="button" class="btn" @click="wrapLines = !wrapLines" x-text="wrapLines ? 'Unwrap lines' : 'Wrap lines'"></button>
                             </div>
-                            <pre class="json-box" :class="wrapLines ? 'wrap' : 'nowrap'" x-text="renderCurrentRawBody()"></pre>
+                            <pre class="raw-json" :style="wrapLines ? 'white-space: pre-wrap;' : 'white-space: pre; overflow-x: auto;'" x-text="renderCurrentRawBody()"></pre>
                         </div>
                     </template>
                 </div>
-
-                <footer style="margin-top: 0.6rem; display: flex; justify-content: space-between; align-items: center; padding-top: 0.5rem; border-top: 1px solid var(--surface-border);">
-                    <div style="font-size: 0.75rem; color: var(--text-secondary);">
-                        <span>Raw Payload Size: <strong x-text="formatBytes(currentBodyLength())"></strong></span>
-                    </div>
-                    <button class="secondary" @click="closeDetail()" style="margin: 0; padding: 0.35rem 1.2rem;">Close (Esc)</button>
-                </footer>
-            </article>
-        </dialog>
-    </main>
-
-    <footer class="container" style="margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--pico-muted-border-color);">
-        <div class="grid">
-            <div>
-                <small><strong>menshen</strong></small><br>
-                <small class="secondary">The local-first AI door guardian.</small>
-            </div>
-            <div style="text-align: right;">
-                <small class="secondary">
-                    Built with Go & Modern SQLite. 
-                    <a href="https://github.com/jiacai2050/menshen" target="_blank" style="margin-left: 0.5rem;">GitHub</a>
-                </small><br>
-                <small style="color: #198754;">● Connected & Secure</small>
             </div>
         </div>
+    </main>
+
+    <footer class="console-footer">
+        <span>menshen · Local-first AI Gateway</span>
+        <span>Built with Go and SQLite</span>
     </footer>
 
     <script>
@@ -421,6 +368,8 @@
                 loading: false,
                 searchQuery: '',
                 statusFilter: 'all',
+                activeLogId: '',
+                detailLoading: false,
                 selectedLog: null,
                 activeBodyTab: 'request',
                 viewMode: 'messages', // 'messages' (default unfolded) or 'raw'
@@ -428,6 +377,7 @@
                 forceFullRender: false,
                 showReasoning: true,
                 copiedTarget: null,
+                visibleReqMessages: 30,
 
                 // Parsed representations
                 parsedRequest: { messages: [], paramsList: [], prompt: null, rawText: '' },
@@ -449,10 +399,10 @@
                         }
                     }
 
-                    this.fetchLogs();
-
                     if (initialId) {
                         this.showDetail(initialId, false);
+                    } else {
+                        this.fetchLogs();
                     }
 
                     // Handle Browser Back / Forward buttons
@@ -476,7 +426,7 @@
                 // Generate fixed permalink URL
                 getPermalink(id) {
                     if (!id) return '/logs';
-                    return '/logs?id=' + encodeURIComponent(id);
+                    return '/logs/' + encodeURIComponent(id);
                 },
 
                 copyPermalink() {
@@ -531,14 +481,18 @@
                 },
 
                 showDetail(id, pushState = true) {
+                    this.activeLogId = id;
+                    this.selectedLog = null;
+                    this.detailLoading = true;
                     this.forceFullRender = false;
                     this.copiedTarget = null;
                     this.viewMode = 'messages';
                     this.showReasoning = true;
+                    this.visibleReqMessages = 30;
 
                     // Update URL permalink
                     if (pushState) {
-                        const newUrl = this.getPermalink(id) + (this.days !== 14 ? '&days=' + this.days : '');
+                        const newUrl = this.getPermalink(id) + (this.days !== 14 ? '?days=' + this.days : '');
                         history.pushState({ logId: id }, '', newUrl);
                     }
 
@@ -548,27 +502,37 @@
                             return res.json();
                         })
                         .then(data => {
-                            this.selectedLog = data;
+                            if (this.activeLogId !== id) return;
+                            this.selectedLog = Object.freeze(data);
                             this.activeBodyTab = 'request';
                             this.parsePayloads(data);
-                            const modal = document.getElementById('log-modal');
-                            if (modal && !modal.open) modal.showModal();
+                            window.scrollTo({ top: 0 });
                         })
                         .catch(err => {
                             alert('Failed to load log detail (' + id + '): ' + err);
+                        })
+                        .finally(() => {
+                            if (this.activeLogId === id) {
+                                this.detailLoading = false;
+                            }
                         });
                 },
 
                 closeDetail(pushState = true) {
+                    if (!this.activeLogId) return;
+                    this.activeLogId = '';
                     this.selectedLog = null;
+                    this.detailLoading = false;
                     this.forceFullRender = false;
-                    const modal = document.getElementById('log-modal');
-                    if (modal && modal.open) modal.close();
 
                     // Revert URL to /logs
                     if (pushState) {
                         const newUrl = '/logs' + (this.days !== 14 ? '?days=' + this.days : '');
                         history.pushState(null, '', newUrl);
+                    }
+
+                    if (this.logs.length === 0) {
+                        this.fetchLogs();
                     }
                 },
 
@@ -631,7 +595,7 @@
                                     reqMessages.push({
                                         role: m.role || 'user',
                                         content: this.formatContentPart(m.content),
-                                        tool_calls: m.tool_calls,
+                                        tool_calls: m.tool_calls ? Object.freeze(m.tool_calls) : undefined,
                                         _collapsed: false
                                     });
                                 }
@@ -641,13 +605,19 @@
                                 prompt = this.formatContentPart(parsed.input);
                             }
 
-                            // Extract key parameters
+                            // Extract key parameters (summarize large arrays/objects to avoid bloated pills)
                             for (const [k, v] of Object.entries(parsed)) {
                                 if (!['messages', 'prompt', 'input', 'system'].includes(k)) {
-                                    reqParams.push({
-                                        key: k,
-                                        value: typeof v === 'object' ? JSON.stringify(v) : String(v)
-                                    });
+                                    let displayVal;
+                                    if (Array.isArray(v)) {
+                                        displayVal = v.length + ' items';
+                                    } else if (v && typeof v === 'object') {
+                                        const s = JSON.stringify(v);
+                                        displayVal = s.length > 80 ? s.slice(0, 77) + '...' : s;
+                                    } else {
+                                        displayVal = String(v);
+                                    }
+                                    reqParams.push({ key: k, value: displayVal });
                                 }
                             }
                         } catch (e) {
@@ -899,10 +869,10 @@
                 },
 
                 statusBadgeClass(code) {
-                    if (!code) return 'badge';
-                    if (code >= 200 && code < 300) return 'badge badge-status-ok';
-                    if (code === 499) return 'badge badge-status-canceled';
-                    return 'badge badge-status-err';
+                    if (!code) return 'status-pill';
+                    if (code >= 200 && code < 300) return 'status-pill status-ok';
+                    if (code === 499) return 'status-pill status-cancel';
+                    return 'status-pill status-err';
                 },
 
                 formatBytes(bytes) {
@@ -944,9 +914,7 @@
 
                 formatPreview(text) {
                     if (!text) return '-';
-                    const clean = text.replace(/[\r\n\t]+/g, ' ').trim();
-                    if (clean.length > 50) return clean.slice(0, 50) + '...';
-                    return clean;
+                    return text.replace(/[\r\n\t]+/g, ' ').trim() || '-';
                 }
             }
         }

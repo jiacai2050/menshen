@@ -68,6 +68,7 @@ type sessionTurnMeta struct {
 	RequestID          string
 	CreatedAt          int64
 	Title              string
+	LastInputPreview   string
 	MessagesCount      int
 	ToolCalls          int
 	HasError           bool
@@ -109,6 +110,7 @@ func extractSessionTurnMeta(reqID string, createdAt int64, path string, statusCo
 		RequestID:          reqID,
 		CreatedAt:          createdAt,
 		Title:              title,
+		LastInputPreview:   extractLastInputPreview(req, title),
 		MessagesCount:      req.TotalMsgCount,
 		HasError:           statusCode >= 400 || respErr != "",
 		ExplicitID:         req.ExplicitSessionID,
@@ -145,6 +147,35 @@ func extractSessionTurnMeta(reqID string, createdAt int64, path string, statusCo
 	}
 
 	return meta
+}
+
+// extractLastInputPreview builds a short preview of the most recent input
+// message in a request for the Audit Logs list, falling back to the session title.
+func extractLastInputPreview(req parsedWorkflowRequest, fallback string) string {
+	if n := len(req.Messages); n > 0 {
+		last := req.Messages[n-1]
+		content := strings.TrimSpace(last.Content)
+		if last.Role == "tool" || last.Role == "tool_result" {
+			prefix := "[tool]"
+			if last.ToolName != "" {
+				prefix = "[tool: " + last.ToolName + "]"
+			}
+			if content != "" {
+				return truncateRunes(prefix+" "+content, maxSessionTitleRunes)
+			}
+			return truncateRunes(prefix, maxSessionTitleRunes)
+		}
+		if content != "" {
+			return truncateRunes(content, maxSessionTitleRunes)
+		}
+		if len(last.ToolCalls) > 0 && last.ToolCalls[0].Name != "" {
+			return truncateRunes("[tool_call] "+last.ToolCalls[0].Name, maxSessionTitleRunes)
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "-"
 }
 
 // matchSessionTx executes the four-tier SQLite index matching rules inside tx.
@@ -377,16 +408,17 @@ func insertSessionTurnTx(tx *sql.Tx, meta sessionTurnMeta) (string, error) {
 
 	_, err = tx.Exec(`
 		INSERT OR IGNORE INTO session_turns (
-			request_id, session_id, created_at, compacted, title,
+			request_id, session_id, created_at, compacted, title, last_input_preview,
 			messages_count, tool_calls, has_error, explicit_id, system_hash,
 			input_hash, after_reply_hash, last_pair_hash, response_id, resp_anchor
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		meta.RequestID,
 		sessionID,
 		meta.CreatedAt,
 		boolToInt(compacted),
 		meta.Title,
+		meta.LastInputPreview,
 		meta.MessagesCount,
 		meta.ToolCalls,
 		boolToInt(meta.HasError),

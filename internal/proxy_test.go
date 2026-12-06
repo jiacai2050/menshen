@@ -780,7 +780,7 @@ func TestServeWebPages(t *testing.T) {
 		{"/logs", http.StatusOK, "Audit Logs"},
 		{"/logs/req-123456", http.StatusOK, "Audit Logs"},
 		{"/assets/pico.min.css", http.StatusOK, "Pico CSS"},
-		{"/assets/app.css", http.StatusOK, "--nav-active-bg"},
+		{"/assets/app.css", http.StatusOK, "--bg-canvas"},
 	}
 
 	for _, tt := range tests {
@@ -885,11 +885,8 @@ func TestRequestLogsMessagesCount(t *testing.T) {
 	if l1.ResponseMessages != 1 {
 		t.Errorf("req-multi ResponseMessages = %d, want 1", l1.ResponseMessages)
 	}
-	if l1.RequestBodyPreview != "s" {
-		t.Errorf("req-multi RequestBodyPreview = %q, want %q", l1.RequestBodyPreview, "s")
-	}
-	if l1.ResponseBodyPreview != "hello" {
-		t.Errorf("req-multi ResponseBodyPreview = %q, want %q", l1.ResponseBodyPreview, "hello")
+	if l1.RequestBodyPreview != "u2" {
+		t.Errorf("req-multi RequestBodyPreview = %q, want %q", l1.RequestBodyPreview, "u2")
 	}
 
 	// Verify error response
@@ -905,9 +902,6 @@ func TestRequestLogsMessagesCount(t *testing.T) {
 	}
 	if l2.RequestBodyPreview != "error test" {
 		t.Errorf("req-err RequestBodyPreview = %q, want %q", l2.RequestBodyPreview, "error test")
-	}
-	if l2.ResponseBodyPreview != "bad request" {
-		t.Errorf("req-err ResponseBodyPreview = %q, want %q", l2.ResponseBodyPreview, "bad request")
 	}
 
 	// Verify streaming response
@@ -933,14 +927,11 @@ func TestRequestLogsMessagesCount(t *testing.T) {
 	if l4.ResponseMessages != 1 {
 		t.Errorf("req-anthropic ResponseMessages = %d, want 1", l4.ResponseMessages)
 	}
-	if l4.RequestBodyPreview != "you are helpful" {
-		t.Errorf("req-anthropic RequestBodyPreview = %q, want %q", l4.RequestBodyPreview, "you are helpful")
-	}
-	if l4.ResponseBodyPreview != "hi human" {
-		t.Errorf("req-anthropic ResponseBodyPreview = %q, want %q", l4.ResponseBodyPreview, "hi human")
+	if l4.RequestBodyPreview != "hello claude" {
+		t.Errorf("req-anthropic RequestBodyPreview = %q, want %q", l4.RequestBodyPreview, "hello claude")
 	}
 
-	// Verify empty string fallback: content[0].text is empty, should extract content[1].text
+	// Verify empty system does not increment count
 	l5, ok := byID["req-empty-fallback"]
 	if !ok {
 		t.Fatal("req-empty-fallback not found")
@@ -948,8 +939,8 @@ func TestRequestLogsMessagesCount(t *testing.T) {
 	if l5.MessagesCount != 1 { // system is "" so count should be 1 (only user message)
 		t.Errorf("req-empty-fallback MessagesCount = %d, want 1", l5.MessagesCount)
 	}
-	if l5.ResponseBodyPreview != "second block text" {
-		t.Errorf("req-empty-fallback ResponseBodyPreview = %q, want %q", l5.ResponseBodyPreview, "second block text")
+	if l5.RequestBodyPreview != "hello" {
+		t.Errorf("req-empty-fallback RequestBodyPreview = %q, want %q", l5.RequestBodyPreview, "hello")
 	}
 
 	// Verify system-only request
