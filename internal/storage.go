@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,15 +56,15 @@ func OpenStorage(cfg StorageConfig) (*Storage, error) {
 		return nil, err
 	}
 
-	storage.wg.Add(2)
-	go storage.worker()
-	go storage.retentionWorker(cfg.RetentionDays)
+	storage.wg.Go(storage.worker)
+	storage.wg.Go(func() {
+		storage.retentionWorker(cfg.RetentionDays)
+	})
 
 	return storage, nil
 }
 
 func (s *Storage) retentionWorker(days int) {
-	defer s.wg.Done()
 	if days <= 0 {
 		return
 	}
@@ -147,8 +149,34 @@ func (s *Storage) init() error {
 			cached_tokens INTEGER,
 			FOREIGN KEY(request_id) REFERENCES request_logs(id) ON DELETE CASCADE
 		);`,
+		// 4. Lightweight session index table (zero BLOB reads for session list)
+		`CREATE TABLE IF NOT EXISTS session_turns (
+			request_id       TEXT PRIMARY KEY,
+			session_id       TEXT NOT NULL,
+			created_at       INTEGER NOT NULL,
+			compacted        INTEGER NOT NULL DEFAULT 0,
+			title            TEXT NOT NULL DEFAULT '',
+			messages_count   INTEGER NOT NULL DEFAULT 0,
+			tool_calls       INTEGER NOT NULL DEFAULT 0,
+			has_error        INTEGER NOT NULL DEFAULT 0,
+			explicit_id      TEXT NOT NULL DEFAULT '',
+			system_hash      TEXT NOT NULL DEFAULT '',
+			input_hash       TEXT NOT NULL DEFAULT '',
+			after_reply_hash TEXT NOT NULL DEFAULT '',
+			last_pair_hash   TEXT NOT NULL DEFAULT '',
+			response_id      TEXT NOT NULL DEFAULT '',
+			resp_anchor      TEXT NOT NULL DEFAULT '',
+			FOREIGN KEY(request_id) REFERENCES request_logs(id) ON DELETE CASCADE
+		);`,
 		`CREATE INDEX IF NOT EXISTS idx_requests_created_at ON request_logs(created_at);`,
 		`CREATE INDEX IF NOT EXISTS idx_requests_cache_key ON request_logs(cache_key);`,
+		`CREATE INDEX IF NOT EXISTS idx_st_session_created ON session_turns(session_id, created_at ASC);`,
+		`CREATE INDEX IF NOT EXISTS idx_st_created_session ON session_turns(created_at DESC, session_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_st_after_reply     ON session_turns(after_reply_hash, created_at DESC) WHERE after_reply_hash != '';`,
+		`CREATE INDEX IF NOT EXISTS idx_st_input_hash      ON session_turns(input_hash, created_at DESC)       WHERE input_hash != '';`,
+		`CREATE INDEX IF NOT EXISTS idx_st_last_pair       ON session_turns(last_pair_hash, created_at DESC)   WHERE last_pair_hash != '';`,
+		`CREATE INDEX IF NOT EXISTS idx_st_explicit        ON session_turns(explicit_id, created_at DESC)      WHERE explicit_id != '';`,
+		`CREATE INDEX IF NOT EXISTS idx_st_response_id     ON session_turns(response_id)                       WHERE response_id != '';`,
 	}
 
 	for _, statement := range statements {
@@ -172,7 +200,10 @@ func (s *Storage) SaveExchange(request RequestLog, response ResponseLog, usage *
 }
 
 func (s *Storage) worker() {
-	defer s.wg.Done()
+	// Run legacy session backfill first in the single writer goroutine so
+	// historical rows are indexed before new traffic without WAL write contention.
+	s.backfillSessionTurns()
+
 	for task := range s.queue {
 		if err := s.saveExchangeSync(task.request, task.response, task.usage); err != nil {
 			fmt.Fprintf(os.Stderr, "sqlite worker error: %v\n", err)
@@ -235,6 +266,27 @@ func (s *Storage) saveExchangeSync(request RequestLog, response ResponseLog, usa
 		); err != nil {
 			return fmt.Errorf("insert usage log: %w", err)
 		}
+	}
+
+	// 4. Session index turn (use in-memory SessionBody fallback when body logging is disabled)
+	sessionReqBody := request.RequestBody
+	if len(sessionReqBody) == 0 {
+		sessionReqBody = request.SessionBody
+	}
+	sessionRespBody := response.ResponseBody
+	if len(sessionRespBody) == 0 {
+		sessionRespBody = response.SessionBody
+	}
+	turnMeta := extractSessionTurnMeta(
+		request.ID,
+		request.CreatedAt.UnixMilli(),
+		request.Path,
+		response.StatusCode,
+		sessionReqBody,
+		sessionRespBody,
+	)
+	if _, err := insertSessionTurnTx(tx, turnMeta); err != nil {
+		return fmt.Errorf("index session turn: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -580,24 +632,216 @@ func (s *Storage) ProviderUsageReports(days int) ([]ProviderUsageReport, error) 
 	return reports, nil
 }
 
-func (s *Storage) querySessionRecords(days int) ([]rawSessionRecord, error) {
+// backfillSessionTurns lazily indexes legacy request_logs rows that predate
+// the session_turns table in small batches so live writes are not starved.
+func (s *Storage) backfillSessionTurns() {
+	const batchSize = 200
+	total := 0
+
+	for {
+		select {
+		case <-s.closed:
+			return
+		default:
+		}
+
+		n, err := s.backfillSessionTurnsBatch(batchSize)
+		if err != nil {
+			logError("session backfill error: %v", err)
+			return
+		}
+		total += n
+		if n < batchSize {
+			if total > 0 {
+				logInfo("Session backfill completed: indexed %d legacy requests", total)
+			}
+			return
+		}
+	}
+}
+
+func (s *Storage) backfillSessionTurnsBatch(limit int) (int, error) {
+	rows, err := s.db.Query(`
+		SELECT
+			rl.id, rl.created_at, rl.path, rs.status_code,
+			COALESCE(rb.content, X''), COALESCE(rsb.content, X'')
+		FROM request_logs rl
+		JOIN response_logs rs ON rs.request_id = rl.id
+		LEFT JOIN session_turns st ON st.request_id = rl.id
+		LEFT JOIN request_bodies rb ON rb.request_id = rl.id
+		LEFT JOIN response_bodies rsb ON rsb.request_id = rl.id
+		WHERE st.request_id IS NULL
+		ORDER BY rl.created_at ASC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return 0, fmt.Errorf("query unindexed session turns: %w", err)
+	}
+
+	metas := make([]sessionTurnMeta, 0, limit)
+	for rows.Next() {
+		var (
+			id         string
+			createdAt  int64
+			path       string
+			statusCode int
+			reqBody    []byte
+			respBody   []byte
+		)
+		if err := rows.Scan(&id, &createdAt, &path, &statusCode, &reqBody, &respBody); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan unindexed session turn: %w", err)
+		}
+		metas = append(metas, extractSessionTurnMeta(id, createdAt, path, statusCode, reqBody, respBody))
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("iterate unindexed session turns: %w", err)
+	}
+	rows.Close()
+
+	if len(metas) == 0 {
+		return 0, nil
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("begin backfill tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	for _, meta := range metas {
+		if _, err := insertSessionTurnTx(tx, meta); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit backfill tx: %w", err)
+	}
+	return len(metas), nil
+}
+
+func (s *Storage) Sessions(days int, minTurns int, limit int, offset int) ([]SessionSummary, error) {
+	if minTurns <= 0 {
+		minTurns = 2
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := s.db.Query(`
+		SELECT
+			st.session_id,
+			COALESCE((SELECT st2.title FROM session_turns st2 WHERE st2.session_id = st.session_id ORDER BY st2.created_at ASC LIMIT 1), '') AS title,
+			COUNT(*) AS turns,
+			MAX(st.messages_count) AS messages_count,
+			SUM(st.tool_calls) AS tool_calls,
+			SUM(COALESCE(ul.total_tokens, 0)) AS total_tokens,
+			SUM(COALESCE(ul.prompt_tokens, 0)) AS prompt_tokens,
+			SUM(COALESCE(ul.completion_tokens, 0)) AS completion_tokens,
+			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens,
+			SUM(rs.duration_ms) AS total_duration_ms,
+			MIN(st.created_at) AS started_at,
+			MAX(st.created_at) AS last_active_at,
+			SUM(st.has_error) AS error_count,
+			SUM(st.compacted) AS compacted_count,
+			COALESCE(GROUP_CONCAT(DISTINCT NULLIF(rl.provider, '')), '') AS providers,
+			COALESCE(GROUP_CONCAT(DISTINCT NULLIF(rl.model, '')), '') AS models
+		FROM session_turns st
+		JOIN request_logs rl ON rl.id = st.request_id
+		JOIN response_logs rs ON rs.request_id = st.request_id
+		LEFT JOIN usage_logs ul ON ul.request_id = st.request_id
+		WHERE st.session_id IN (
+			SELECT session_id
+			FROM session_turns
+			WHERE created_at >= (unixepoch('now', ?) * 1000)
+		)
+		GROUP BY st.session_id
+		HAVING COUNT(*) >= ?
+		ORDER BY last_active_at DESC
+		LIMIT ? OFFSET ?
+	`, fmt.Sprintf("-%d days", days), minTurns, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("query sessions: %w", err)
+	}
+	defer rows.Close()
+
+	summaries := make([]SessionSummary, 0)
+	for rows.Next() {
+		var (
+			item         SessionSummary
+			providersCSV string
+			modelsCSV    string
+		)
+		if err := rows.Scan(
+			&item.ID,
+			&item.Title,
+			&item.Turns,
+			&item.MessagesCount,
+			&item.ToolCalls,
+			&item.TotalTokens,
+			&item.PromptTokens,
+			&item.CompletionTokens,
+			&item.CachedTokens,
+			&item.TotalDurationMS,
+			&item.StartedAt,
+			&item.LastActiveAt,
+			&item.ErrorCount,
+			&item.CompactedCount,
+			&providersCSV,
+			&modelsCSV,
+		); err != nil {
+			return nil, fmt.Errorf("scan session summary: %w", err)
+		}
+		item.Providers = splitSortedCSV(providersCSV)
+		item.Models = splitSortedCSV(modelsCSV)
+		summaries = append(summaries, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate sessions: %w", err)
+	}
+	return summaries, nil
+}
+
+func splitSortedCSV(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(csv, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *Storage) SessionDetail(sessionID string) (*SessionDetail, error) {
+	// Phase 1: Load metadata and response bodies (skip request_bodies to avoid
+	// reading O(N^2) duplicated conversation history).
 	rows, err := s.db.Query(`
 		SELECT
 			rl.id, rl.created_at, rl.model, COALESCE(rl.provider, ''), rl.path,
 			rs.status_code, rs.duration_ms, COALESCE(rs.from_cache, 0),
+			st.compacted, st.messages_count, st.input_hash,
 			COALESCE(ul.prompt_tokens, 0), COALESCE(ul.completion_tokens, 0),
 			COALESCE(ul.total_tokens, 0), COALESCE(ul.cached_tokens, 0),
-			COALESCE(rb.content, X''), COALESCE(rsb.content, X'')
-		FROM request_logs rl
-		JOIN response_logs rs ON rs.request_id = rl.id
-		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
-		LEFT JOIN request_bodies rb ON rb.request_id = rl.id
-		LEFT JOIN response_bodies rsb ON rsb.request_id = rl.id
-		WHERE rl.created_at >= (unixepoch('now', ?) * 1000)
-		ORDER BY rl.created_at ASC
-	`, fmt.Sprintf("-%d days", days))
+			COALESCE(rsb.content, X'')
+		FROM session_turns st
+		JOIN request_logs rl ON rl.id = st.request_id
+		JOIN response_logs rs ON rs.request_id = st.request_id
+		LEFT JOIN usage_logs ul ON ul.request_id = st.request_id
+		LEFT JOIN response_bodies rsb ON rsb.request_id = st.request_id
+		WHERE st.session_id = ?
+		ORDER BY st.created_at ASC
+	`, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("query session records: %w", err)
+		return nil, fmt.Errorf("query session detail: %w", err)
 	}
 	defer rows.Close()
 
@@ -606,69 +850,79 @@ func (s *Storage) querySessionRecords(days int) ([]rawSessionRecord, error) {
 		var (
 			rec       rawSessionRecord
 			fromCache int
+			compacted int
 		)
 		if err := rows.Scan(
 			&rec.ID, &rec.CreatedAt, &rec.Model, &rec.Provider, &rec.Path,
 			&rec.StatusCode, &rec.DurationMS, &fromCache,
+			&compacted, &rec.MessagesCount, &rec.InputHash,
 			&rec.PromptTokens, &rec.CompletionTokens,
 			&rec.TotalTokens, &rec.CachedTokens,
-			&rec.RequestBody, &rec.ResponseBody,
+			&rec.ResponseBody,
 		); err != nil {
-			return nil, fmt.Errorf("scan session record: %w", err)
+			return nil, fmt.Errorf("scan session detail record: %w", err)
 		}
 		rec.FromCache = fromCache != 0
+		rec.Compacted = compacted != 0
 		records = append(records, rec)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session records: %w", err)
+		return nil, fmt.Errorf("iterate session detail records: %w", err)
 	}
-	return records, nil
-}
-
-func (s *Storage) Sessions(days int) ([]SessionSummary, error) {
-	records, err := s.querySessionRecords(days)
-	if err != nil {
-		return nil, err
-	}
-	summaries, _ := buildSessions(records)
-	return summaries, nil
-}
-
-func (s *Storage) SessionDetail(sessionID string, days int) (*SessionDetail, error) {
-	records, err := s.querySessionRecords(days)
-	if err != nil {
-		return nil, err
-	}
-	summaries, compactedBySession := buildSessions(records)
-
-	var target *SessionSummary
-	for i := range summaries {
-		if summaries[i].ID == sessionID {
-			target = &summaries[i]
-			break
-		}
-	}
-	if target == nil {
+	if len(records) == 0 {
 		return nil, sql.ErrNoRows
 	}
 
-	byID := make(map[string]rawSessionRecord, len(records))
-	for _, rec := range records {
-		byID[rec.ID] = rec
-	}
-
-	sessionRecords := make([]rawSessionRecord, 0, len(target.RequestIDs))
-	for _, id := range target.RequestIDs {
-		if rec, ok := byID[id]; ok {
-			sessionRecords = append(sessionRecords, rec)
+	// Phase 2: Load request_bodies only for segment tail anchors (typically 1 row
+	// for an uncompacted linear session instead of all N turns).
+	anchorIndices := selectRequestBodyAnchorIndices(records)
+	if len(anchorIndices) > 0 {
+		placeholders := strings.Repeat("?,", len(anchorIndices))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(anchorIndices))
+		idToIdx := make(map[string]int, len(anchorIndices))
+		for i, recIdx := range anchorIndices {
+			id := records[recIdx].ID
+			args[i] = id
+			idToIdx[id] = recIdx
+		}
+		rbRows, err := s.db.Query(
+			`SELECT request_id, content FROM request_bodies WHERE request_id IN (`+placeholders+`)`,
+			args...,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("query session anchor request bodies: %w", err)
+		}
+		defer rbRows.Close()
+		for rbRows.Next() {
+			var (
+				reqID   string
+				content []byte
+			)
+			if err := rbRows.Scan(&reqID, &content); err != nil {
+				return nil, fmt.Errorf("scan anchor request body: %w", err)
+			}
+			if idx, ok := idToIdx[reqID]; ok {
+				records[idx].RequestBody = content
+			}
+		}
+		if err := rbRows.Err(); err != nil {
+			return nil, fmt.Errorf("iterate anchor request bodies: %w", err)
 		}
 	}
+	loadReqBody := func(reqID string) []byte {
+		var body []byte
+		_ = s.db.QueryRow(`SELECT content FROM request_bodies WHERE request_id = ?`, reqID).Scan(&body)
+		return body
+	}
 
-	return buildSessionDetail(sessionRecords, *target, compactedBySession[target.ID]), nil
+	return buildSessionDetail(sessionID, records, loadReqBody), nil
 }
 
 func (s *Storage) Close() error {
-	s.stopping.Store(true)
+	if !s.stopping.CompareAndSwap(false, true) {
+		return nil
+	}
 	close(s.closed)
 	close(s.queue)
 	s.wg.Wait()

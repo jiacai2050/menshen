@@ -41,7 +41,7 @@
 
             <div>
                 <label class="toggle-label">
-                    <input type="checkbox" x-model="multiTurnOnly">
+                    <input type="checkbox" x-model="multiTurnOnly" @change="fetchSessions()">
                     <span>Multi-turn only (&gt;1)</span>
                 </label>
             </div>
@@ -86,7 +86,7 @@
                     <template x-for="s in filteredSessions()" :key="s.id">
                         <tr class="log-row" @click="showDetail(s.id)">
                             <td style="font-size: 0.75rem; white-space: nowrap;">
-                                <a :href="getPermalink(s.id)" @click.prevent="showDetail(s.id)" class="log-permalink" x-text="formatDate(s.last_active_at)"></a>
+                                <a :href="getPermalink(s.id)" @click.prevent.stop="showDetail(s.id)" class="log-permalink" x-text="formatDate(s.last_active_at)"></a>
                                 <div class="secondary" style="font-size: 0.68rem;" x-show="s.turns > 1" x-text="'span ' + formatSpan(s.last_active_at - s.started_at)"></div>
                             </td>
                             <td style="max-width: 0;">
@@ -131,7 +131,7 @@
                         <strong style="font-size: 1rem;">Session Workflow</strong>
                         <span class="badge badge-msg-req" x-show="selectedSession" x-text="(selectedSession?.turns || 0) + ' turns'"></span>
                         <span class="badge badge-tool-call" x-show="selectedSession?.tool_calls > 0" x-text="(selectedSession?.tool_calls || 0) + ' tool calls'"></span>
-                        <span class="badge badge-compact" x-show="selectedSession?.compacted_count > 0" x-text="'⚡ ' + selectedSession.compacted_count + ' compact'"></span>
+                        <span class="badge badge-compact" x-show="selectedSession?.compacted_count > 0" x-text="'⚡ ' + (selectedSession?.compacted_count || 0) + ' compact'"></span>
                     </div>
                 </header>
 
@@ -160,7 +160,7 @@
                         <div class="meta-label">Models / Providers</div>
                         <div class="meta-val" style="font-size: 0.76rem;">
                             <span x-text="(selectedSession?.models || []).join(', ') || '-'"></span>
-                            <small class="secondary" x-text="(selectedSession?.providers || []).length ? ' (' + selectedSession.providers.join(', ') + ')' : ''"></small>
+                            <small class="secondary" x-text="(selectedSession?.providers || []).length ? ' (' + (selectedSession?.providers || []).join(', ') + ')' : ''"></small>
                         </div>
                     </div>
                     <div>
@@ -215,8 +215,8 @@
                                 </details>
                             </template>
 
-                            <!-- Ordered Steps -->
-                            <template x-for="step in (selectedSession.steps || [])" :key="step.request_id">
+                            <!-- Ordered Steps (Progressive rendering for huge workflows) -->
+                            <template x-for="step in visibleStepsList()" :key="step.request_id">
                                 <div>
                                     <div class="compact-divider" x-show="step.compacted">
                                         <span>⚡ Context Compacted — Session Continued</span>
@@ -252,7 +252,7 @@
                                                             <span :class="'msg-role-badge msg-role-' + roleClass(msg.role)" x-text="msg.role"></span>
                                                             <span class="secondary" style="font-size: 0.72rem;" x-show="msg.tool_name" x-text="msg.tool_name"></span>
                                                             <span class="secondary" style="font-size: 0.7rem; font-family: monospace;" x-show="msg.tool_call_id" x-text="msg.tool_call_id"></span>
-                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="msg.content" x-text="formatNumber(msg.content.length) + ' chars'"></span>
+                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="msg.content" x-text="formatNumber(msg.content?.length || 0) + ' chars'"></span>
                                                         </div>
                                                     </div>
 
@@ -291,14 +291,14 @@
                                                     <div class="msg-header" style="cursor: default;">
                                                         <div class="msg-header-left">
                                                             <span class="msg-role-badge msg-role-assistant">assistant</span>
-                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="step.response_message.content" x-text="formatNumber(step.response_message.content.length) + ' chars'"></span>
-                                                            <span class="badge badge-tool-call" x-show="step.response_message.tool_calls?.length" x-text="step.response_message.tool_calls.length + ' tool call' + (step.response_message.tool_calls.length > 1 ? 's' : '')"></span>
+                                                            <span class="secondary" style="font-size: 0.72rem;" x-show="step.response_message.content" x-text="formatNumber(step.response_message.content?.length || 0) + ' chars'"></span>
+                                                            <span class="badge badge-tool-call" x-show="step.response_message.tool_calls?.length" x-text="(step.response_message.tool_calls?.length || 0) + ' tool call' + ((step.response_message.tool_calls?.length || 0) > 1 ? 's' : '')"></span>
                                                         </div>
                                                     </div>
 
                                                     <template x-if="step.response_message.reasoning">
                                                         <details class="tool-detail-block" style="border-color: var(--reasoning-border); background: var(--reasoning-bg);">
-                                                            <summary style="color: var(--reasoning-header-color);" x-text="'💭 Thinking / Reasoning (' + formatNumber(step.response_message.reasoning.length) + ' chars)'"></summary>
+                                                            <summary style="color: var(--reasoning-header-color);" x-text="'💭 Thinking / Reasoning (' + formatNumber(step.response_message.reasoning?.length || 0) + ' chars)'"></summary>
                                                             <pre style="color: var(--reasoning-content-color);" x-text="step.response_message.reasoning"></pre>
                                                         </details>
                                                     </template>
@@ -319,6 +319,17 @@
                                     </div>
                                 </div>
                             </template>
+
+                            <!-- Load More Steps Bar -->
+                            <div x-show="(selectedSession.steps || []).length > visibleSteps" style="display: flex; align-items: center; justify-content: center; gap: 0.6rem; padding: 0.9rem 0;">
+                                <span class="secondary" style="font-size: 0.76rem;" x-text="`Showing ${visibleSteps} of ${selectedSession.steps.length} steps`"></span>
+                                <button type="button" class="viewer-btn" @click="visibleSteps += 50">
+                                    ▼ Load Next 50 Steps
+                                </button>
+                                <button type="button" class="viewer-btn" @click="visibleSteps = selectedSession.steps.length">
+                                    ⚡ Show All (<span x-text="selectedSession.steps.length - visibleSteps"></span> more)
+                                </button>
+                            </div>
                         </div>
                     </template>
 
@@ -342,18 +353,20 @@
                 sessions: [],
                 loading: false,
                 searchQuery: '',
-                multiTurnOnly: false,
+                multiTurnOnly: true,
                 selectedSession: null,
                 detailLoading: false,
                 viewMode: 'timeline',
+                visibleSteps: 30,
                 copiedTarget: '',
 
                 async init() {
-                    await this.fetchSessions();
-
                     const sessionId = this.getSessionIdFromLocation();
+                    const listPromise = this.fetchSessions();
                     if (sessionId) {
-                        await this.showDetail(sessionId, false);
+                        await Promise.all([listPromise, this.showDetail(sessionId, false)]);
+                    } else {
+                        await listPromise;
                     }
 
                     window.addEventListener('popstate', async () => {
@@ -383,7 +396,8 @@
                 async fetchSessions() {
                     this.loading = true;
                     try {
-                        const res = await fetch(`/__report/sessions?days=${this.days}`);
+                        const minTurns = this.multiTurnOnly ? 2 : 1;
+                        const res = await fetch(`/__report/sessions?days=${this.days}&min_turns=${minTurns}`);
                         const data = await res.json();
                         this.sessions = data || [];
                     } catch (err) {
@@ -413,11 +427,17 @@
                     return this.filteredSessions().reduce((acc, s) => acc + (s.turns || 0), 0);
                 },
 
+                visibleStepsList() {
+                    if (!this.selectedSession || !this.selectedSession.steps) return [];
+                    return this.selectedSession.steps.slice(0, this.visibleSteps);
+                },
+
                 async showDetail(id, pushState = true) {
                     const modal = document.getElementById('session-modal');
                     this.selectedSession = null;
                     this.detailLoading = true;
                     this.viewMode = 'timeline';
+                    this.visibleSteps = 30;
                     if (modal && !modal.open) modal.showModal();
 
                     if (pushState) {
@@ -428,9 +448,15 @@
                     }
 
                     try {
-                        const res = await fetch(`/__report/session-detail?id=${encodeURIComponent(id)}&days=${Math.max(Number(this.days) || 14, 90)}`);
+                        const res = await fetch(`/__report/session-detail?id=${encodeURIComponent(id)}`);
                         if (!res.ok) throw new Error('HTTP ' + res.status);
-                        this.selectedSession = await res.json();
+                        const data = await res.json();
+                        // Freeze read-only step objects so Alpine does not recursively Proxy-wrap hundreds of steps.
+                        if (Array.isArray(data.steps)) {
+                            data.steps.forEach(s => Object.freeze(s));
+                            Object.freeze(data.steps);
+                        }
+                        this.selectedSession = data;
                     } catch (err) {
                         console.error('Failed to fetch session detail:', err);
                         this.selectedSession = null;

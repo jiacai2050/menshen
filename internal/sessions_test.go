@@ -9,21 +9,45 @@ import (
 	"time"
 )
 
-func makeOpenAIReqBody(t *testing.T, msgs []map[string]any) []byte {
+func openTestSessionStorage(t *testing.T) (*Storage, string) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{
+	dbPath := filepath.Join(t.TempDir(), "sessions.db")
+	st, err := OpenStorage(StorageConfig{
+		SQLite: SQLiteConfig{Path: dbPath},
+	})
+	if err != nil {
+		t.Fatalf("open storage: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = st.Close()
+	})
+	return st, dbPath
+}
+
+func makeOpenAIReqBody(t *testing.T, msgs []map[string]any, extra ...map[string]any) []byte {
+	t.Helper()
+	payload := map[string]any{
 		"model":    "gpt-4o",
 		"messages": msgs,
-	})
+	}
+	for _, ex := range extra {
+		for k, v := range ex {
+			payload[k] = v
+		}
+	}
+	b, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal request: %v", err)
 	}
 	return b
 }
 
-func makeOpenAIRespBody(t *testing.T, content string, toolCalls []map[string]any) []byte {
+func makeOpenAIRespBody(t *testing.T, content string, reasoning string, toolCalls []map[string]any) []byte {
 	t.Helper()
 	msg := map[string]any{"role": "assistant", "content": content}
+	if reasoning != "" {
+		msg["reasoning_content"] = reasoning
+	}
 	if len(toolCalls) > 0 {
 		msg["tool_calls"] = toolCalls
 	}
@@ -38,228 +62,384 @@ func makeOpenAIRespBody(t *testing.T, content string, toolCalls []map[string]any
 	return b
 }
 
-func TestBuildSessions_MultiTurnAndCrossDay(t *testing.T) {
-	base := time.Now().Add(-30 * time.Hour).UnixMilli()
-	sys := map[string]any{"role": "system", "content": "You are a coding agent."}
+func saveTestTurn(t *testing.T, st *Storage, id string, ts time.Time, provider, model, path string, status int, reqBody, respBody []byte, tokens int64) {
+	t.Helper()
+	var usage *UsageLog
+	if tokens > 0 {
+		tot := tokens
+		usage = &UsageLog{RequestID: id, TotalTokens: &tot}
+	}
+	if err := st.saveExchangeSync(
+		RequestLog{
+			ID:          id,
+			CreatedAt:   ts,
+			Path:        path,
+			Model:       model,
+			Provider:    provider,
+			RequestBody: reqBody,
+		},
+		ResponseLog{
+			RequestID:    id,
+			StatusCode:   status,
+			DurationMS:   200,
+			ResponseBody: respBody,
+		},
+		usage,
+	); err != nil {
+		t.Fatalf("saveExchangeSync(%s): %v", id, err)
+	}
+}
+
+func TestSessions_MultiDayAcrossRestartAndStrippedReasoning(t *testing.T) {
+	st, dbPath := openTestSessionStorage(t)
+	day1 := time.Now().Add(-72 * time.Hour)
+	day4 := time.Now().Add(-1 * time.Hour)
+
+	sys1 := map[string]any{"role": "system", "content": "You are a coding agent. time=day1"}
+	sys4 := map[string]any{"role": "system", "content": "You are a coding agent. time=day4"}
 	u1 := map[string]any{"role": "user", "content": "review unstaged changes, and write result to review.md"}
-	a1 := map[string]any{
+	tc := []map[string]any{
+		{"id": "call_1", "type": "function", "function": map[string]any{"name": "read_file", "arguments": `{ "path": "main.go" }`}},
+	}
+	// Echoed assistant strips reasoning_content and reformats tool arguments JSON.
+	a1Echo := map[string]any{
 		"role":    "assistant",
-		"content": "",
+		"content": "Let me inspect main.go.",
 		"tool_calls": []map[string]any{
 			{"id": "call_1", "type": "function", "function": map[string]any{"name": "read_file", "arguments": `{"path":"main.go"}`}},
 		},
 	}
 	t1 := map[string]any{"role": "tool", "tool_call_id": "call_1", "content": "package main\nfunc main() {}"}
-	a2 := map[string]any{"role": "assistant", "content": "Looks good, wrote review.md."}
 
-	records := []rawSessionRecord{
-		{
-			ID:           "req-000000000001",
-			CreatedAt:    base,
-			Model:        "deepseek-flash",
-			Provider:     "ds",
-			Path:         "/chat/completions",
-			StatusCode:   200,
-			DurationMS:   1200,
-			TotalTokens:  500,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, u1}),
-			ResponseBody: makeOpenAIRespBody(t, "", a1["tool_calls"].([]map[string]any)),
-		},
-		{
-			// 26 hours later, continuing the exact same thread.
-			ID:           "req-000000000002",
-			CreatedAt:    base + 26*3600*1000,
-			Model:        "deepseek-flash",
-			Provider:     "ds",
-			Path:         "/chat/completions",
-			StatusCode:   200,
-			DurationMS:   1800,
-			TotalTokens:  900,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, u1, a1, t1}),
-			ResponseBody: makeOpenAIRespBody(t, a2["content"].(string), nil),
-		},
+	saveTestTurn(t, st, "req-day000000001", day1, "ds", "deepseek-flash", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys1, u1}),
+		makeOpenAIRespBody(t, "Let me inspect main.go.", "internal thinking stripped on echo", tc),
+		500,
+	)
+
+	// Simulate full process restart (fresh Storage, zero in-memory state).
+	if err := st.Close(); err != nil {
+		t.Fatalf("close storage: %v", err)
+	}
+	st2, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	if err != nil {
+		t.Fatalf("reopen storage: %v", err)
+	}
+	defer st2.Close()
+
+	saveTestTurn(t, st2, "req-day000000002", day4, "ds", "deepseek-flash", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys4, u1, a1Echo, t1}),
+		makeOpenAIRespBody(t, "Looks good, wrote review.md.", "", nil),
+		900,
+	)
+
+	list, err := st2.Sessions(14, 1, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("expected 1 multi-day session across restart, got %d", len(list))
+	}
+	if list[0].Turns != 2 || list[0].ToolCalls != 1 || list[0].TotalTokens != 1400 {
+		t.Fatalf("unexpected summary: %+v", list[0])
 	}
 
-	sessions, compacted := buildSessions(records)
-	if len(sessions) != 1 {
-		t.Fatalf("expected 1 session, got %d", len(sessions))
+	detail, err := st2.SessionDetail(list[0].ID)
+	if err != nil {
+		t.Fatalf("SessionDetail: %v", err)
 	}
-	s := sessions[0]
-	if s.Turns != 2 || s.ToolCalls != 1 || s.TotalTokens != 1400 || s.CompactedCount != 0 {
-		t.Fatalf("unexpected session summary: %+v", s)
-	}
-
-	detail := buildSessionDetail(records, s, compacted[s.ID])
 	if len(detail.Steps) != 2 {
 		t.Fatalf("expected 2 steps, got %d", len(detail.Steps))
 	}
-	// Step 2 should deduplicate echoed assistant message a1 and keep only the new tool output t1.
 	if len(detail.Steps[1].NewMessages) != 1 || detail.Steps[1].NewMessages[0].Role != "tool" {
-		t.Fatalf("expected step 2 to have 1 new tool message, got %+v", detail.Steps[1].NewMessages)
+		t.Fatalf("expected step 2 to deduplicate echoed assistant and keep only tool output, got %+v", detail.Steps[1].NewMessages)
 	}
 }
 
-func TestBuildSessions_SplitsRepeatedShortPrompts(t *testing.T) {
-	base := time.Now().Add(-2 * time.Hour).UnixMilli()
-	sys := map[string]any{"role": "system", "content": "You are helpful."}
-	uHi := map[string]any{"role": "user", "content": "hi"}
-	aHi := map[string]any{"role": "assistant", "content": "hello!"}
-	u2 := map[string]any{"role": "user", "content": "tell me a joke"}
+func TestSessions_SharedPromptCacheKeyDoesNotMergeUnrelatedSessions(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	now := time.Now().Add(-10 * time.Minute)
+	sys := map[string]any{"role": "system", "content": "Shared enterprise template."}
+	sharedKey := map[string]any{"prompt_cache_key": "shared-prefix-v1"}
 
-	records := []rawSessionRecord{
-		{
-			ID:           "req-aaa000000001",
-			CreatedAt:    base,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, uHi}),
-			ResponseBody: makeOpenAIRespBody(t, "hello!", nil),
-		},
-		{
-			ID:           "req-aaa000000002",
-			CreatedAt:    base + 10_000,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, uHi, aHi, u2}),
-			ResponseBody: makeOpenAIRespBody(t, "why did the gopher cross the road?", nil),
-		},
-		{
-			// New independent "hi" session: msg count drops back to 1 (non-system) with no tail overlap.
-			ID:           "req-aaa000000003",
-			CreatedAt:    base + 60_000,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, uHi}),
-			ResponseBody: makeOpenAIRespBody(t, "hello again!", nil),
-		},
+	saveTestTurn(t, st, "req-pck000000001", now, "openai", "gpt-4o", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, {"role": "user", "content": "summarize quarterly sales"}}, sharedKey),
+		makeOpenAIRespBody(t, "Sales grew 12%.", "", nil),
+		100,
+	)
+	saveTestTurn(t, st, "req-pck000000002", now.Add(30*time.Second), "openai", "gpt-4o", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, {"role": "user", "content": "debug nil pointer in proxy.go"}}, sharedKey),
+		makeOpenAIRespBody(t, "Check line 42.", "", nil),
+		120,
+	)
+
+	list, err := st.Sessions(7, 1, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
 	}
-
-	sessions, _ := buildSessions(records)
-	if len(sessions) != 2 {
-		t.Fatalf("expected 2 separate sessions for repeated 'hi', got %d", len(sessions))
+	if len(list) != 2 {
+		t.Fatalf("expected 2 separate sessions despite shared prompt_cache_key, got %d", len(list))
 	}
 }
 
-func TestBuildSessions_CompactionTailOverlap(t *testing.T) {
-	base := time.Now().Add(-10 * time.Minute).UnixMilli()
+func TestSessions_RepeatedIdenticalLongPromptNotMerged(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	mon := time.Now().Add(-96 * time.Hour)
+	fri := time.Now().Add(-2 * time.Hour)
+	sys := map[string]any{"role": "system", "content": "You are a code reviewer."}
+	prompt := map[string]any{"role": "user", "content": "review unstaged changes thoroughly and write findings to review.md"}
+
+	// Monday run
+	saveTestTurn(t, st, "req-mon000000001", mon, "ds", "deepseek-flash", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, prompt}),
+		makeOpenAIRespBody(t, "Monday reply: found 3 issues in storage.go.", "", nil),
+		200,
+	)
+	// Friday independent run with identical long first prompt
+	saveTestTurn(t, st, "req-fri000000001", fri, "ds", "deepseek-flash", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, prompt}),
+		makeOpenAIRespBody(t, "Friday reply: found 2 issues in proxy.go.", "", nil),
+		200,
+	)
+	// Friday Turn 2 continues Friday's response
+	saveTestTurn(t, st, "req-fri000000002", fri.Add(1*time.Minute), "ds", "deepseek-flash", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			prompt,
+			{"role": "assistant", "content": "Friday reply: found 2 issues in proxy.go."},
+			{"role": "user", "content": "please fix both issues"},
+		}),
+		makeOpenAIRespBody(t, "Fixed both issues in proxy.go.", "", nil),
+		300,
+	)
+	// Monday Turn 2 continues Monday's response later on Friday
+	saveTestTurn(t, st, "req-mon000000002", fri.Add(2*time.Minute), "ds", "deepseek-flash", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			prompt,
+			{"role": "assistant", "content": "Monday reply: found 3 issues in storage.go."},
+			{"role": "user", "content": "explain issue #1"},
+		}),
+		makeOpenAIRespBody(t, "Issue #1 is an unindexed scan.", "", nil),
+		300,
+	)
+
+	list, err := st.Sessions(14, 1, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("expected 2 isolated sessions for Monday & Friday runs, got %d", len(list))
+	}
+	for _, s := range list {
+		if s.Turns != 2 {
+			t.Fatalf("expected each isolated session to have 2 turns, got %+v", s)
+		}
+	}
+}
+
+func TestSessions_Tier1bDriftAndTurn1ErrorProviderSwitch(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	now := time.Now().Add(-5 * time.Minute)
+	sys := map[string]any{"role": "system", "content": "You are an agent."}
+	u1 := map[string]any{"role": "user", "content": "write a monkey test script based on run-monkey.sh"}
+
+	// Step 1: OpenAI returns HTTP 400 (no reply)
+	saveTestTurn(t, st, "req-err000000001", now, "openai", "glm-5.2", "/chat/completions", 400,
+		makeOpenAIReqBody(t, []map[string]any{sys, u1}),
+		[]byte(`{"error":{"message":"bad request"}}`),
+		0,
+	)
+	// Step 2: 11 seconds later, switches to Claude with n=2 -> Tier 1b-err attaches to same session
+	saveTestTurn(t, st, "req-err000000002", now.Add(11*time.Second), "claude", "claude-sonnet", "/v1/messages", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, u1, {"role": "user", "content": "continuing after error"}}),
+		makeOpenAIRespBody(t, "Step 2 response with slight SSE drift...", "", nil),
+		400,
+	)
+	// Step 3: echoed Step 2 assistant text slightly differs from stored SSE -> Tier 1b bypasses it via input_hash
+	saveTestTurn(t, st, "req-err000000003", now.Add(25*time.Second), "claude", "claude-sonnet", "/v1/messages", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			u1,
+			{"role": "user", "content": "continuing after error"},
+			{"role": "assistant", "content": "Step 2 response with modified text"},
+			{"role": "user", "content": "now add error handling"},
+		}),
+		makeOpenAIRespBody(t, "Added error handling.", "", nil),
+		500,
+	)
+
+	list, err := st.Sessions(7, 1, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
+	}
+	if len(list) != 1 || list[0].Turns != 3 || list[0].ErrorCount != 1 {
+		t.Fatalf("expected 1 session with 3 turns and 1 error, got %+v", list)
+	}
+}
+
+func TestSessions_CompactionSlidingWindowAndSummary(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	now := time.Now().Add(-30 * time.Minute)
 	sys := map[string]any{"role": "system", "content": "You are a coding agent."}
+
+	// Sliding-window compaction (Tier 2: last_pair_hash)
 	u1 := map[string]any{"role": "user", "content": "refactor the storage layer carefully"}
-	a1 := map[string]any{"role": "assistant", "content": "Step 1: I inspected internal/storage.go and found 3 tables."}
-	u2 := map[string]any{"role": "user", "content": "great, now check internal/proxy.go as well for edge cases"}
-	a2 := map[string]any{"role": "assistant", "content": "Step 2: I checked internal/proxy.go and found the streaming path."}
+	a1 := map[string]any{"role": "assistant", "content": "I inspected internal/storage.go and found 5 tables."}
+	u2 := map[string]any{"role": "user", "content": "great, now check internal/proxy.go for streaming edge cases"}
+	a2Text := "I checked internal/proxy.go and found the streaming buffer path."
+	a2 := map[string]any{"role": "assistant", "content": a2Text}
 	u3 := map[string]any{"role": "user", "content": "proceed with implementing the fix now"}
 
-	// Sliding-window compact: drops u1/a1, replaces with a summary, but keeps the tail message u2/a2!
-	summaryMsg := map[string]any{"role": "user", "content": "<compacted_history>Previously refactored storage layer.</compacted_history>"}
+	saveTestTurn(t, st, "req-sw0000000001", now, "openai", "gpt-4o", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, u1, a1, u2}),
+		makeOpenAIRespBody(t, a2Text, "", nil),
+		300,
+	)
+	saveTestTurn(t, st, "req-sw0000000002", now.Add(1*time.Minute), "openai", "gpt-4o", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			{"role": "user", "content": "<compacted>Old turns removed</compacted>"},
+			u2,
+			a2,
+			u3,
+		}),
+		makeOpenAIRespBody(t, "Implementing the fix now.", "", nil),
+		350,
+	)
 
-	records := []rawSessionRecord{
-		{
-			ID:           "req-cmp000000001",
-			CreatedAt:    base,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, u1, a1, u2}),
-			ResponseBody: makeOpenAIRespBody(t, a2["content"].(string), nil),
-		},
-		{
-			ID:           "req-cmp000000002",
-			CreatedAt:    base + 30_000,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, summaryMsg, u2, a2, u3}),
-			ResponseBody: makeOpenAIRespBody(t, "Implementing the fix now.", nil),
-		},
-	}
+	// Summary-replacement compaction (Tier 3: resp_anchor)
+	summaryResp := "Summary of work so far: we designed the session_turns index table, implemented cumulative prefix hashing, and verified it on SQLite."
+	saveTestTurn(t, st, "req-sm0000000001", now.Add(10*time.Minute), "claude", "claude-sonnet", "/v1/messages", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, {"role": "user", "content": "summarize our progress so we can compact"}}),
+		makeOpenAIRespBody(t, summaryResp, "", nil),
+		400,
+	)
+	saveTestTurn(t, st, "req-sm0000000002", now.Add(11*time.Minute), "claude", "claude-sonnet", "/v1/messages", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			{"role": "user", "content": "Continued session.\n\n" + summaryResp + "\n\nNow write unit tests."},
+		}),
+		makeOpenAIRespBody(t, "Writing unit tests now.", "", nil),
+		450,
+	)
 
-	sessions, compacted := buildSessions(records)
-	if len(sessions) != 1 {
-		t.Fatalf("expected compacted continuation to stay in 1 session, got %d", len(sessions))
+	list, err := st.Sessions(7, 1, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
 	}
-	if sessions[0].CompactedCount != 1 {
-		t.Fatalf("expected CompactedCount=1, got %d", sessions[0].CompactedCount)
+	if len(list) != 2 {
+		t.Fatalf("expected 2 compacted sessions, got %d: %+v", len(list), list)
 	}
-	if !compacted[sessions[0].ID]["req-cmp000000002"] {
-		t.Fatalf("expected second step to be marked compacted")
+	for _, s := range list {
+		if s.Turns != 2 || s.CompactedCount != 1 {
+			t.Fatalf("expected turns=2 compacted=1, got %+v", s)
+		}
 	}
 }
 
-func TestBuildSessions_CompactionSummaryReplacement(t *testing.T) {
-	base := time.Now().Add(-10 * time.Minute).UnixMilli()
-	sys := map[string]any{"role": "system", "content": "You are a coding agent."}
-	u1 := map[string]any{"role": "user", "content": "summarize our progress so we can compact the conversation"}
-	summaryResp := "Summary of work so far: we designed the session grouping algorithm, implemented tail-overlap matching, and verified it against SQLite."
-	uAfterCompact := map[string]any{
-		"role":    "user",
-		"content": "Continued session.\n\n" + summaryResp + "\n\nNow write the unit tests.",
+func TestSessions_ResponsesAPIPreviousResponseIDAndBackfill(t *testing.T) {
+	st, dbPath := openTestSessionStorage(t)
+	now := time.Now().Add(-5 * time.Minute)
+
+	// Insert legacy rows directly into request_logs/response_logs/bodies WITHOUT session_turns
+	// to verify automatic startup backfill + OpenAI Responses previous_response_id chaining.
+	req1 := []byte(`{"model":"gpt-5","input":"hello responses api"}`)
+	resp1 := []byte(`{"id":"resp_abc123","object":"response","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi there!"}]}]}`)
+	req2 := []byte(`{"model":"gpt-5","previous_response_id":"resp_abc123","input":"what did I just say?"}`)
+	resp2 := []byte(`{"id":"resp_def456","object":"response","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"You said hello responses api."}]}]}`)
+
+	insertRaw := func(id string, ts int64, rb, rsb []byte) {
+		tx, err := st.db.Begin()
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`INSERT INTO request_logs (id, model, provider, path, created_at) VALUES (?, 'gpt-5', 'openai', '/v1/responses', ?)`, id, ts); err != nil {
+			t.Fatalf("insert raw req: %v", err)
+		}
+		if _, err := tx.Exec(`INSERT INTO response_logs (request_id, status_code, duration_ms) VALUES (?, 200, 100)`, id); err != nil {
+			t.Fatalf("insert raw resp: %v", err)
+		}
+		if _, err := tx.Exec(`INSERT INTO request_bodies (request_id, content) VALUES (?, ?)`, id, rb); err != nil {
+			t.Fatalf("insert raw rb: %v", err)
+		}
+		if _, err := tx.Exec(`INSERT INTO response_bodies (request_id, content) VALUES (?, ?)`, id, rsb); err != nil {
+			t.Fatalf("insert raw rsb: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit raw tx: %v", err)
+		}
+	}
+	insertRaw("req-rsp000000001", now.UnixMilli(), req1, resp1)
+	insertRaw("req-rsp000000002", now.Add(30*time.Second).UnixMilli(), req2, resp2)
+
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
 	}
 
-	records := []rawSessionRecord{
-		{
-			ID:           "req-sum000000001",
-			CreatedAt:    base,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, u1}),
-			ResponseBody: makeOpenAIRespBody(t, summaryResp, nil),
-		},
-		{
-			ID:           "req-sum000000002",
-			CreatedAt:    base + 20_000,
-			StatusCode:   200,
-			RequestBody:  makeOpenAIReqBody(t, []map[string]any{sys, uAfterCompact}),
-			ResponseBody: makeOpenAIRespBody(t, "Writing unit tests now.", nil),
-		},
+	// Reopening runs backfillSessionTurns automatically.
+	st2, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer st2.Close()
+
+	// Wait briefly for background backfill goroutine to finish.
+	var list []SessionSummary
+	for range 50 {
+		list, err = st2.Sessions(7, 1, 50, 0)
+		if err == nil && len(list) == 1 && list[0].Turns == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(list) != 1 || list[0].Turns != 2 {
+		t.Fatalf("expected backfilled Responses API session with 2 turns, got %+v (err=%v)", list, err)
 	}
 
-	sessions, _ := buildSessions(records)
-	if len(sessions) != 1 {
-		t.Fatalf("expected summary-compacted continuation to stay in 1 session, got %d", len(sessions))
+	detail, err := st2.SessionDetail(list[0].ID)
+	if err != nil {
+		t.Fatalf("SessionDetail: %v", err)
 	}
-	if sessions[0].CompactedCount != 1 {
-		t.Fatalf("expected CompactedCount=1, got %d", sessions[0].CompactedCount)
+	if len(detail.Steps) != 2 || len(detail.Steps[1].NewMessages) != 1 || detail.Steps[1].NewMessages[0].Content != "what did I just say?" {
+		t.Fatalf("expected step 2 to preserve incremental Responses API input, got %+v", detail.Steps)
 	}
 }
 
 func TestSessionsWebEndpoints(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "sessions.db")
-	storage, err := OpenStorage(StorageConfig{
-		SQLite: SQLiteConfig{Path: dbPath},
-	})
-	if err != nil {
-		t.Fatalf("open storage: %v", err)
-	}
-	defer storage.Close()
-
+	st, _ := openTestSessionStorage(t)
 	now := time.Now()
-	reqBody := makeOpenAIReqBody(t, []map[string]any{
-		{"role": "system", "content": "You are an assistant."},
-		{"role": "user", "content": "explain how menshen sessions work"},
-	})
-	respBody := makeOpenAIRespBody(t, "Sessions group related turns automatically.", nil)
-	total := int64(42)
+	sys := map[string]any{"role": "system", "content": "You are an assistant."}
 
-	if err := storage.saveExchangeSync(
-		RequestLog{
-			ID:          "req-web000000001",
-			CreatedAt:   now,
-			Path:        "/v1/chat/completions",
-			Model:       "gpt-4o",
-			Provider:    "openai",
-			RequestBody: reqBody,
-		},
-		ResponseLog{
-			RequestID:    "req-web000000001",
-			StatusCode:   200,
-			DurationMS:   250,
-			ResponseBody: respBody,
-		},
-		&UsageLog{
-			RequestID:   "req-web000000001",
-			TotalTokens: &total,
-		},
-	); err != nil {
-		t.Fatalf("save exchange: %v", err)
-	}
+	// 1-turn session
+	saveTestTurn(t, st, "req-web000000001", now.Add(-2*time.Minute), "openai", "gpt-4o", "/v1/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, {"role": "user", "content": "single turn prompt"}}),
+		makeOpenAIRespBody(t, "single turn answer", "", nil),
+		42,
+	)
+	// 2-turn session
+	saveTestTurn(t, st, "req-web000000002", now.Add(-1*time.Minute), "openai", "gpt-4o", "/v1/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, {"role": "user", "content": "explain how menshen sessions work"}}),
+		makeOpenAIRespBody(t, "Sessions group related turns automatically.", "", nil),
+		50,
+	)
+	saveTestTurn(t, st, "req-web000000003", now, "openai", "gpt-4o", "/v1/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			{"role": "user", "content": "explain how menshen sessions work"},
+			{"role": "assistant", "content": "Sessions group related turns automatically."},
+			{"role": "user", "content": "even across multiple days?"},
+		}),
+		makeOpenAIRespBody(t, "Yes, via cumulative prefix hashing.", "", nil),
+		60,
+	)
 
 	gw, err := NewGateway(Config{
 		Providers: map[string]ProviderConfig{
 			"openai": {Name: "openai", BaseURL: "https://api.openai.com/v1", Weight: 1},
 		},
-	}, storage)
+	}, st)
 	if err != nil {
 		t.Fatalf("new gateway: %v", err)
 	}
@@ -271,7 +451,7 @@ func TestSessionsWebEndpoints(t *testing.T) {
 		t.Fatalf("GET /sessions status=%d", rec.Code)
 	}
 
-	// 2. Sessions JSON list
+	// 2. Sessions JSON list defaults to min_turns=2 (multi-turn only)
 	rec = httptest.NewRecorder()
 	gw.ServeWebHTTP(rec, httptest.NewRequest(http.MethodGet, "/__report/sessions?days=7", nil))
 	if rec.Code != http.StatusOK {
@@ -281,13 +461,27 @@ func TestSessionsWebEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("unmarshal sessions: %v", err)
 	}
-	if len(list) != 1 || list[0].Title != "explain how menshen sessions work" {
-		t.Fatalf("unexpected sessions list: %+v", list)
+	if len(list) != 1 || list[0].Turns != 2 || list[0].Title != "explain how menshen sessions work" {
+		t.Fatalf("unexpected default min_turns=2 sessions list: %+v", list)
 	}
 
-	// 3. Session Detail JSON
+	// 2b. Explicit min_turns=1 includes single-turn sessions
 	rec = httptest.NewRecorder()
-	gw.ServeWebHTTP(rec, httptest.NewRequest(http.MethodGet, "/__report/session-detail?id="+list[0].ID+"&days=7", nil))
+	gw.ServeWebHTTP(rec, httptest.NewRequest(http.MethodGet, "/__report/sessions?days=7&min_turns=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /__report/sessions?min_turns=1 status=%d", rec.Code)
+	}
+	var allList []SessionSummary
+	if err := json.Unmarshal(rec.Body.Bytes(), &allList); err != nil {
+		t.Fatalf("unmarshal all sessions: %v", err)
+	}
+	if len(allList) != 2 {
+		t.Fatalf("expected 2 sessions with min_turns=1, got %d", len(allList))
+	}
+
+	// 3. Session Detail JSON (no days param needed)
+	rec = httptest.NewRecorder()
+	gw.ServeWebHTTP(rec, httptest.NewRequest(http.MethodGet, "/__report/session-detail?id="+list[0].ID, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /__report/session-detail status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -295,7 +489,119 @@ func TestSessionsWebEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
 		t.Fatalf("unmarshal session detail: %v", err)
 	}
-	if len(detail.Steps) != 1 || detail.Steps[0].ResponseMessage == nil {
+	if len(detail.Steps) != 2 || detail.Steps[1].ResponseMessage == nil {
 		t.Fatalf("unexpected session detail: %+v", detail)
+	}
+}
+
+func TestSessions_Tier1bErrDoesNotMergeHealthyTurn1(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	now := time.Now().Add(-5 * time.Minute)
+	sys := map[string]any{"role": "system", "content": "You are helpful."}
+	uHi := map[string]any{"role": "user", "content": "hi"}
+
+	// Healthy Turn 1 with valid PA (after_reply_hash).
+	saveTestTurn(t, st, "req-ok000000001", now, "openai", "gpt-4o", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{sys, uHi}),
+		makeOpenAIRespBody(t, "Hello from session A!", "", nil),
+		50,
+	)
+
+	// Unrelated 2-turn request starting with "hi" but completely different assistant reply
+	// (e.g. external conversation resumed within 10 minutes). Must NOT merge via Tier 1b-err.
+	saveTestTurn(t, st, "req-ok000000002", now.Add(2*time.Minute), "openai", "gpt-4o", "/chat/completions", 200,
+		makeOpenAIReqBody(t, []map[string]any{
+			sys,
+			uHi,
+			{"role": "assistant", "content": "Completely different assistant reply from session B."},
+			{"role": "user", "content": "follow up in session B"},
+		}),
+		makeOpenAIRespBody(t, "Answer for session B.", "", nil),
+		80,
+	)
+
+	list, err := st.Sessions(7, 1, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("expected 2 separate sessions (healthy Turn-1 with PA must not merge unrelated Turn-2), got %d", len(list))
+	}
+}
+
+func TestSessions_BodyLoggingDisabledStillGroupsAndCTESpansWindow(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	dayOld := time.Now().Add(-20 * 24 * time.Hour) // outside 14-day window
+	dayNew := time.Now().Add(-1 * time.Hour)       // inside 14-day window
+	sys := map[string]any{"role": "system", "content": "You are helpful."}
+	u1 := map[string]any{"role": "user", "content": "plan database migration carefully"}
+	a1 := "Here is step 1 of the database migration plan."
+
+	// Save with RequestBody/ResponseBody nil (LogRequestBody=false, LogResponseBody=false),
+	// passing bodies only via in-memory SessionBody.
+	if err := st.saveExchangeSync(
+		RequestLog{
+			ID:          "req-nb000000001",
+			CreatedAt:   dayOld,
+			Path:        "/chat/completions",
+			Model:       "gpt-4o",
+			Provider:    "openai",
+			SessionBody: makeOpenAIReqBody(t, []map[string]any{sys, u1}),
+		},
+		ResponseLog{
+			RequestID:   "req-nb000000001",
+			StatusCode:  200,
+			DurationMS:  150,
+			SessionBody: makeOpenAIRespBody(t, a1, "", nil),
+		},
+		nil,
+	); err != nil {
+		t.Fatalf("save turn 1: %v", err)
+	}
+
+	if err := st.saveExchangeSync(
+		RequestLog{
+			ID:        "req-nb000000002",
+			CreatedAt: dayNew,
+			Path:      "/chat/completions",
+			Model:     "gpt-4o",
+			Provider:  "openai",
+			SessionBody: makeOpenAIReqBody(t, []map[string]any{
+				sys,
+				u1,
+				{"role": "assistant", "content": a1},
+				{"role": "user", "content": "proceed with step 2"},
+			}),
+		},
+		ResponseLog{
+			RequestID:   "req-nb000000002",
+			StatusCode:  200,
+			DurationMS:  180,
+			SessionBody: makeOpenAIRespBody(t, "Executing step 2.", "", nil),
+		},
+		nil,
+	); err != nil {
+		t.Fatalf("save turn 2: %v", err)
+	}
+
+	// Query 14-day window with default minTurns=2: CTE must include the full 2-turn session
+	// because its latest turn is within 14 days, even though Turn 1 was 20 days ago.
+	list, err := st.Sessions(14, 0, 50, 0)
+	if err != nil {
+		t.Fatalf("Sessions: %v", err)
+	}
+	if len(list) != 1 || list[0].Turns != 2 {
+		t.Fatalf("expected 1 session with full Turns=2 across 14-day boundary, got %+v", list)
+	}
+}
+
+func TestParseWorkflowResponse_SSEMidStreamError(t *testing.T) {
+	sse := []byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n")
+	msg, errMsg, _ := parseWorkflowResponse(sse, 200)
+	if msg == nil || msg.Content != "partial" {
+		t.Fatalf("expected partial message content, got %+v", msg)
+	}
+	if errMsg != "Overloaded" {
+		t.Fatalf("expected SSE error message %q, got %q", "Overloaded", errMsg)
 	}
 }

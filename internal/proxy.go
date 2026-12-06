@@ -390,6 +390,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		Provider:    provider.Name,
 		CacheKey:    meta.CacheKey,
 		RequestBody: g.requestBodyForStorage(meta),
+		SessionBody: g.sessionRequestBodyFallback(meta),
 	}
 
 	if canUseCache(r, meta, g.cfg.Cache) {
@@ -459,6 +460,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		RequestID:    requestLog.ID,
 		StatusCode:   resp.StatusCode,
 		ResponseBody: g.responseBodyForStorage(responseBody, canCache),
+		SessionBody:  g.sessionResponseBodyFallback(responseBody, canCache),
 		DurationMS:   elapsed.Milliseconds(),
 	}
 	g.saveExchange(requestLog, responseLog, usage)
@@ -578,6 +580,7 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 		RequestID:    requestLog.ID,
 		StatusCode:   statusCode,
 		ResponseBody: responseBody,
+		SessionBody:  g.sessionResponseBodyFallback(capturedBytes, canCache),
 		DurationMS:   elapsed.Milliseconds(),
 	}
 	g.saveExchange(*requestLog, responseLog, auditor.Usage())
@@ -592,6 +595,7 @@ func (g *Gateway) serveCachedResponse(w http.ResponseWriter, r *http.Request, st
 		RequestID:         requestLog.ID,
 		StatusCode:        cached.StatusCode,
 		ResponseBody:      g.cachedResponseBodyForStorage(cached.ResponseBody),
+		SessionBody:       g.sessionCachedResponseBodyFallback(cached.ResponseBody),
 		DurationMS:        duration.Milliseconds(),
 		FromCache:         true,
 		CacheHitRequestID: cached.RequestID,
@@ -710,7 +714,11 @@ func (g *Gateway) handleLogDetailReport(w http.ResponseWriter, r *http.Request) 
 
 func (g *Gateway) handleSessionsReport(w http.ResponseWriter, r *http.Request) {
 	days := g.getDays(r)
-	sessions, err := g.storage.Sessions(days)
+	minTurns := parsePositiveIntQuery(r, "min_turns", 2, 1000)
+	limit := parsePositiveIntQuery(r, "limit", 200, 1000)
+	offset := parseNonNegativeIntQuery(r, "offset", 0)
+
+	sessions, err := g.storage.Sessions(days, minTurns, limit, offset)
 	if err != nil {
 		logError("sessions report error: %v", err)
 		http.Error(w, "failed to query sessions", http.StatusInternalServerError)
@@ -727,12 +735,8 @@ func (g *Gateway) handleSessionDetailReport(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "missing session id", http.StatusBadRequest)
 		return
 	}
-	days := g.getDays(r)
-	if r.URL.Query().Get("days") == "" {
-		days = 90
-	}
 
-	detail, err := g.storage.SessionDetail(id, days)
+	detail, err := g.storage.SessionDetail(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "session not found", http.StatusNotFound)
@@ -745,6 +749,30 @@ func (g *Gateway) handleSessionDetailReport(w http.ResponseWriter, r *http.Reque
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(detail)
+}
+
+func parsePositiveIntQuery(r *http.Request, key string, def, maxVal int) int {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return def
+	}
+	return min(v, maxVal)
+}
+
+func parseNonNegativeIntQuery(r *http.Request, key string, def int) int {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
 }
 
 func (g *Gateway) getDays(r *http.Request) int {
@@ -969,6 +997,7 @@ func (g *Gateway) applyLogMetadata(requestLog *RequestLog, provider ProviderConf
 	requestLog.Provider = provider.Name
 	requestLog.CacheKey = meta.CacheKey
 	requestLog.RequestBody = g.requestBodyForStorage(meta)
+	requestLog.SessionBody = g.sessionRequestBodyFallback(meta)
 }
 
 func (g *Gateway) respondBadGateway(w http.ResponseWriter, r *http.Request, requestLog RequestLog, err error) {
@@ -1152,6 +1181,13 @@ func (g *Gateway) requestBodyForStorage(meta RequestMeta) []byte {
 	return meta.EffectiveBody
 }
 
+func (g *Gateway) sessionRequestBodyFallback(meta RequestMeta) []byte {
+	if g.cfg.Logging.LogRequestBody {
+		return nil
+	}
+	return meta.EffectiveBody
+}
+
 func (g *Gateway) responseBodyForStorage(responseBody []byte, canCache bool) []byte {
 	if g.cfg.Logging.LogResponseBody || canCache {
 		return responseBody
@@ -1159,11 +1195,25 @@ func (g *Gateway) responseBodyForStorage(responseBody []byte, canCache bool) []b
 	return nil
 }
 
+func (g *Gateway) sessionResponseBodyFallback(responseBody []byte, canCache bool) []byte {
+	if g.cfg.Logging.LogResponseBody || canCache {
+		return nil
+	}
+	return responseBody
+}
+
 func (g *Gateway) cachedResponseBodyForStorage(responseBody []byte) []byte {
 	if g.cfg.Logging.LogResponseBody {
 		return responseBody
 	}
 	return nil
+}
+
+func (g *Gateway) sessionCachedResponseBodyFallback(responseBody []byte) []byte {
+	if g.cfg.Logging.LogResponseBody {
+		return nil
+	}
+	return responseBody
 }
 
 func (g *Gateway) saveExchange(requestLog RequestLog, responseLog ResponseLog, usage *UsageLog) {
