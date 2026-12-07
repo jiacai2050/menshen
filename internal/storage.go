@@ -56,6 +56,8 @@ func OpenStorage(cfg StorageConfig) (*Storage, error) {
 		return nil, err
 	}
 
+	storage.backfillSessionTurns()
+
 	storage.wg.Go(storage.worker)
 	storage.wg.Go(func() {
 		storage.retentionWorker(cfg.RetentionDays)
@@ -201,10 +203,6 @@ func (s *Storage) SaveExchange(request RequestLog, response ResponseLog, usage *
 }
 
 func (s *Storage) worker() {
-	// Run legacy session backfill first in the single writer goroutine so
-	// historical rows are indexed before new traffic without WAL write contention.
-	s.backfillSessionTurns()
-
 	for task := range s.queue {
 		if err := s.saveExchangeSync(task.request, task.response, task.usage); err != nil {
 			fmt.Fprintf(os.Stderr, "sqlite worker error: %v\n", err)
@@ -594,11 +592,16 @@ func (s *Storage) ProviderUsageReports(days int) ([]ProviderUsageReport, error) 
 	return reports, nil
 }
 
-// backfillSessionTurns lazily indexes legacy request_logs rows that predate
-// the session_turns table in small batches so live writes are not starved.
+// backfillSessionTurns synchronously indexes legacy request_logs rows that predate
+// the session_turns table in small batches during startup before serving traffic.
 func (s *Storage) backfillSessionTurns() {
-	const batchSize = 200
+	const (
+		batchSize   = 200
+		logInterval = 1000
+	)
 	total := 0
+	lastLoggedTotal := 0
+	started := false
 
 	for {
 		select {
@@ -612,7 +615,15 @@ func (s *Storage) backfillSessionTurns() {
 			logError("session backfill error: %v", err)
 			return
 		}
+		if n > 0 && !started {
+			started = true
+			logInfo("Upgrading database: indexing legacy requests for sessions...")
+		}
 		total += n
+		if started && n == batchSize && total-lastLoggedTotal >= logInterval {
+			lastLoggedTotal = total
+			logInfo("Upgrading database: indexed %d legacy requests so far...", total)
+		}
 		if n < batchSize {
 			if total > 0 {
 				logInfo("Session backfill completed: indexed %d legacy requests", total)
@@ -836,40 +847,23 @@ func (s *Storage) SessionDetail(sessionID string) (*SessionDetail, error) {
 	}
 
 	// Phase 2: Load request_bodies only for segment tail anchors (typically 1 row
-	// for an uncompacted linear session instead of all N turns).
+	// for an uncompacted linear session instead of all N turns), chunked to stay
+	// well below SQLite's bind parameter limit.
+	const anchorBatchSize = 500
 	anchorIndices := selectRequestBodyAnchorIndices(records)
-	if len(anchorIndices) > 0 {
-		placeholders := strings.Repeat("?,", len(anchorIndices))
+	for start := 0; start < len(anchorIndices); start += anchorBatchSize {
+		batch := anchorIndices[start:min(start+anchorBatchSize, len(anchorIndices))]
+		placeholders := strings.Repeat("?,", len(batch))
 		placeholders = placeholders[:len(placeholders)-1]
-		args := make([]any, len(anchorIndices))
-		idToIdx := make(map[string]int, len(anchorIndices))
-		for i, recIdx := range anchorIndices {
+		args := make([]any, len(batch))
+		idToIdx := make(map[string]int, len(batch))
+		for i, recIdx := range batch {
 			id := records[recIdx].ID
 			args[i] = id
 			idToIdx[id] = recIdx
 		}
-		rbRows, err := s.db.Query(
-			`SELECT request_id, content FROM request_bodies WHERE request_id IN (`+placeholders+`)`,
-			args...,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("query session anchor request bodies: %w", err)
-		}
-		defer rbRows.Close()
-		for rbRows.Next() {
-			var (
-				reqID   string
-				content []byte
-			)
-			if err := rbRows.Scan(&reqID, &content); err != nil {
-				return nil, fmt.Errorf("scan anchor request body: %w", err)
-			}
-			if idx, ok := idToIdx[reqID]; ok {
-				records[idx].RequestBody = content
-			}
-		}
-		if err := rbRows.Err(); err != nil {
-			return nil, fmt.Errorf("iterate anchor request bodies: %w", err)
+		if err := s.loadAnchorRequestBodies(placeholders, args, idToIdx, records); err != nil {
+			return nil, err
 		}
 	}
 	loadReqBody := func(reqID string) []byte {
@@ -879,6 +873,33 @@ func (s *Storage) SessionDetail(sessionID string) (*SessionDetail, error) {
 	}
 
 	return buildSessionDetail(sessionID, records, loadReqBody), nil
+}
+
+func (s *Storage) loadAnchorRequestBodies(placeholders string, args []any, idToIdx map[string]int, records []rawSessionRecord) error {
+	rbRows, err := s.db.Query(
+		`SELECT request_id, content FROM request_bodies WHERE request_id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return fmt.Errorf("query session anchor request bodies: %w", err)
+	}
+	defer rbRows.Close()
+	for rbRows.Next() {
+		var (
+			reqID   string
+			content []byte
+		)
+		if err := rbRows.Scan(&reqID, &content); err != nil {
+			return fmt.Errorf("scan anchor request body: %w", err)
+		}
+		if idx, ok := idToIdx[reqID]; ok {
+			records[idx].RequestBody = content
+		}
+	}
+	if err := rbRows.Err(); err != nil {
+		return fmt.Errorf("iterate anchor request bodies: %w", err)
+	}
+	return nil
 }
 
 func (s *Storage) Close() error {

@@ -537,8 +537,9 @@ func buildSessionDetail(sessionID string, records []rawSessionRecord, loadReqBod
 				hasSys = 1
 			}
 			msgCount := rec.MessagesCount - hasSys
-			if msgCount >= 0 && msgCount <= len(anchorReq.Messages) &&
-				(msgCount == 0 || rec.InputHash == "" || anchorReq.PrefixChain[msgCount-1] == rec.InputHash) {
+			hashMatches := (msgCount == 0 && rec.InputHash == "") ||
+				(msgCount > 0 && msgCount <= len(anchorReq.Messages) && (rec.InputHash == "" || anchorReq.PrefixChain[msgCount-1] == rec.InputHash))
+			if hashMatches {
 				req = parsedWorkflowRequest{
 					SystemPrompt:  anchorReq.SystemPrompt,
 					SystemHash:    anchorReq.SystemHash,

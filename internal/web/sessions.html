@@ -464,13 +464,35 @@
                     }
                 },
 
+                copyText(text, target) {
+                    const markCopied = () => {
+                        this.copiedTarget = target;
+                        setTimeout(() => { if (this.copiedTarget === target) this.copiedTarget = ''; }, 1800);
+                    };
+                    const fallbackCopy = () => {
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        try {
+                            if (document.execCommand('copy')) markCopied();
+                        } finally {
+                            document.body.removeChild(ta);
+                        }
+                    };
+                    if (navigator.clipboard && window.isSecureContext) {
+                        navigator.clipboard.writeText(text).then(markCopied).catch(fallbackCopy);
+                        return;
+                    }
+                    fallbackCopy();
+                },
+
                 copyPermalink() {
                     if (!this.selectedSession) return;
                     const url = window.location.origin + this.getPermalink(this.selectedSession.id);
-                    navigator.clipboard.writeText(url).then(() => {
-                        this.copiedTarget = 'link';
-                        setTimeout(() => { if (this.copiedTarget === 'link') this.copiedTarget = ''; }, 1800);
-                    });
+                    this.copyText(url, 'link');
                 },
 
                 buildMarkdown() {
@@ -571,10 +593,7 @@
                 copyMarkdown() {
                     const md = this.buildMarkdown();
                     if (!md) return;
-                    navigator.clipboard.writeText(md).then(() => {
-                        this.copiedTarget = 'md';
-                        setTimeout(() => { if (this.copiedTarget === 'md') this.copiedTarget = ''; }, 1800);
-                    });
+                    this.copyText(md, 'md');
                 },
 
                 exportMarkdown() {

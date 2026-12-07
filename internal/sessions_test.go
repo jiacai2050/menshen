@@ -605,3 +605,52 @@ func TestParseWorkflowResponse_SSEMidStreamError(t *testing.T) {
 		t.Fatalf("expected SSE error message %q, got %q", "Overloaded", errMsg)
 	}
 }
+
+func TestBuildSessionDetail_SystemPromptAddedOnLaterStep(t *testing.T) {
+	turn1Body := makeOpenAIReqBody(t, []map[string]any{
+		{"role": "user", "content": "hello without system"},
+	})
+	turn2Body := makeOpenAIReqBody(t, []map[string]any{
+		{"role": "system", "content": "you are helpful"},
+		{"role": "user", "content": "hello without system"},
+		{"role": "assistant", "content": "hi there"},
+		{"role": "user", "content": "follow up"},
+	})
+
+	meta1 := extractSessionTurnMeta("req-sys1", 1000, "/v1/chat/completions", 200, turn1Body, makeOpenAIRespBody(t, "hi there", "", nil))
+	records := []rawSessionRecord{
+		{
+			ID:            "req-sys1",
+			CreatedAt:     1000,
+			Path:          "/v1/chat/completions",
+			StatusCode:    200,
+			MessagesCount: meta1.MessagesCount, // 1 (no system prompt)
+			InputHash:     meta1.InputHash,
+			ResponseBody:  makeOpenAIRespBody(t, "hi there", "", nil),
+		},
+		{
+			ID:            "req-sys2",
+			CreatedAt:     2000,
+			Path:          "/v1/chat/completions",
+			StatusCode:    200,
+			MessagesCount: 4, // system + 3 messages
+			RequestBody:   turn2Body,
+			ResponseBody:  makeOpenAIRespBody(t, "sure", "", nil),
+		},
+	}
+
+	fallbackCalled := false
+	detail := buildSessionDetail("sess-sys", records, func(reqID string) []byte {
+		if reqID == "req-sys1" {
+			fallbackCalled = true
+			return turn1Body
+		}
+		return nil
+	})
+	if !fallbackCalled {
+		t.Fatalf("expected loadReqBody fallback when msgCount==0 but InputHash is non-empty")
+	}
+	if len(detail.Steps) != 2 || len(detail.Steps[0].NewMessages) != 1 || detail.Steps[0].NewMessages[0].Content != "hello without system" {
+		t.Fatalf("expected step 1 message preserved via fallback, got %+v", detail.Steps[0].NewMessages)
+	}
+}
