@@ -1,6 +1,6 @@
 /menshen
 /ai-menshen
-configs/config.toml
+docs/configs/config.toml
 *.db
 *.db-wal
 *.db-shm
@@ -8,3 +8,4 @@ review.md
 docs/html/
 _site/
 test.toml
+dist/

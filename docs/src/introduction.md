@@ -60,8 +60,8 @@ flowchart LR
 
 ## Features
 
-- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary. ([Routing](./routing-and-models.md))
+- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary. ([Routing](./routes.md))
 - **Keep Keys Local**: Inject upstream keys from `config.toml` and expose only a local token to clients, or pass client keys through. ([Configuration](./configuration.md))
-- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and fail over on errors or `429` rate limits. ([Routing](./routing-and-models.md) · [Failover](./failover.md))
+- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and fail over on errors or `429` rate limits. ([Routing](./routes.md) · [Failover](./failover.md))
 - **Zero-Token Caching**: Replay identical JSON and streaming SSE responses across providers from SQLite. ([Caching](./caching.md))
 - **Offline Dashboard & Sessions**: Embedded Web UI (`localhost:8081`) with usage trends, audit logs, and Coding Agent session timelines. ([Dashboard & Sessions](./dashboard-and-sessions.md))

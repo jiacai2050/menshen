@@ -20,7 +20,7 @@ import (
 	menshen "github.com/jiacai2050/menshen/internal"
 )
 
-//go:embed configs/example.toml
+//go:embed docs/configs/example.toml
 var defaultConfig []byte
 
 var (

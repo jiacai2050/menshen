@@ -1,15 +1,18 @@
 # Service deployment
 
-`menshen` can run in the background on a workstation, homelab server, or VM. Service templates for macOS (`launchd`) and Linux (`systemd`) live under `configs/`.
+`menshen` can run in the background on a workstation, homelab server, or VM using macOS `launchd` or Linux `systemd`.
 
 ## 1. macOS (`launchd`)
 
-A user LaunchAgent plist is provided at `configs/net.liujiacai.menshen.plist`. By default, it expects the binary at `~/.local/bin/menshen` and the config at `~/.config/menshen/config.toml`:
+Save the following LaunchAgent plist to `~/Library/LaunchAgents/net.liujiacai.menshen.plist`. By default, it expects the binary at `~/.local/bin/menshen` and the config at `~/.config/menshen/config.toml`:
+
+```xml
+{{#include ../configs/net.liujiacai.menshen.plist}}
+```
+
+Then load and manage the agent with `launchctl`:
 
 ```bash
-# Install the LaunchAgent
-cp configs/net.liujiacai.menshen.plist ~/Library/LaunchAgents/
-
 # Load and start immediately (also starts automatically on login)
 launchctl load ~/Library/LaunchAgents/net.liujiacai.menshen.plist
 
@@ -24,13 +27,16 @@ launchctl unload ~/Library/LaunchAgents/net.liujiacai.menshen.plist
 
 ## 2. Linux (`systemd`)
 
-A systemd unit file is provided at `configs/menshen.service`:
+Save the following unit file to `/etc/systemd/system/menshen.service` and replace `YOUR_USER` with your system username:
+
+```ini
+{{#include ../configs/menshen.service}}
+```
+
+Then enable and manage the service with `systemctl`:
 
 ```bash
-# Copy unit file
-sudo cp configs/menshen.service /etc/systemd/system/
-
-# Customize User, ExecStart, WorkingDirectory, or EnvironmentFile
+# Customize User, ExecStart, WorkingDirectory, or EnvironmentFile if needed
 sudo systemctl edit --full menshen
 
 # Enable at boot and start immediately

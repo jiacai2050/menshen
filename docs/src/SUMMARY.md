@@ -6,7 +6,7 @@
 # User Guide
 
 - [Configuration Reference](./configuration.md)
-- [Providers, Protocols & Model Routing](./routing-and-models.md)
+- [Providers, Protocols & Model Routing](./routes.md)
 - [Failover & Resilience](./failover.md)
 - [Response Caching](./caching.md)
 - [Dashboard, Auditing & Sessions](./dashboard-and-sessions.md)

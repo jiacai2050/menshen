@@ -61,7 +61,7 @@ base_url = "https://api.openai.com/v1"
 api_key = "${OPENAI_API_KEY}"
 ```
 
-> Tip: When only one provider is configured, `[model_routes]` is optional and all requests route to that provider. With multiple providers, add a `[model_routes]` table (see [Providers, Protocols & Model Routing](./routing-and-models.md)).
+> Tip: When only one provider is configured, `[model_routes]` is optional and all requests route to that provider. With multiple providers, add a `[model_routes]` table (see [Providers, Protocols & Model Routing](./routes.md)).
 
 ## 3. Start the gateway
 

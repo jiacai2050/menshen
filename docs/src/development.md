@@ -7,10 +7,6 @@
 ```text
 .
 ├── main.go                     # Thin CLI entrypoint & graceful HTTP server lifecycle
-├── configs/
-│   ├── example.toml            # Embedded default config template (-gen-config)
-│   ├── menshen.service         # Linux systemd service unit
-│   └── net.liujiacai.menshen.plist
 ├── internal/
 │   ├── config.go               # TOML config loading & validation
 │   ├── routing.go              # [model_routes] pattern compiler, $0/$1 templates & weighted selection
@@ -22,8 +18,12 @@
 │   ├── cache.go                # Cache eligibility & completeness guards
 │   ├── sessions.go             # 4-tier prefix hash chain session indexer & timeline builder
 │   ├── storage.go              # SQLite WAL persistence, async write worker & retention cleanup
-│   └── web/                    # Embedded offline Web UI (Overview, Audit Logs, Sessions)
+│   └── web/                    # Embedded offline Web UI (Overview, Sessions, Logs, Route Tester, Config)
 └── docs/
+    ├── configs/
+    │   ├── example.toml        # Embedded default config template (-gen-config)
+    │   ├── menshen.service     # Linux systemd service unit
+    │   └── net.liujiacai.menshen.plist
     ├── index.html              # Project landing page
     ├── install.sh              # Release installer script
     ├── book.toml               # mdBook documentation config

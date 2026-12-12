@@ -439,8 +439,8 @@ max_age = -1
 }
 
 func TestLoadExampleConfig(t *testing.T) {
-	if _, err := LoadConfig(filepath.Join("..", "configs", "example.toml")); err != nil {
-		t.Fatalf("LoadConfig(configs/example.toml) error = %v", err)
+	if _, err := LoadConfig(filepath.Join("..", "docs", "configs", "example.toml")); err != nil {
+		t.Fatalf("LoadConfig(docs/configs/example.toml) error = %v", err)
 	}
 }
 

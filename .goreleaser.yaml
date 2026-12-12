@@ -36,7 +36,9 @@ archives:
     files:
       - LICENSE
       - README.md
-      - configs/example.toml
+      - src: docs/configs/example.toml
+        dst: configs
+        strip_parent: true
 
 checksum:
   name_template: 'checksums.txt'

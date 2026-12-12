@@ -28,7 +28,7 @@ vet:
 	go vet ./...
 
 run:
-	go run main.go -config configs/config.toml
+	go run main.go -config docs/configs/config.toml
 
 docs:
 	mdbook build docs
