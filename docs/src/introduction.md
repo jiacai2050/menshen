@@ -1,20 +1,20 @@
 # Introduction
 
-menshen (门神) is a lightweight, local-first AI gateway written in Go. It sits between your AI clients (SDKs, CLI coding agents, editor plugins) and upstream LLM providers, handling credential injection, model routing, failover, response caching, and local logging in a single binary backed by SQLite.
+menshen (门神) is a lightweight, local-first AI gateway written in Go. One standalone binary backed by SQLite handles credential injection, model routing, failover, response caching, and local observability for your AI clients.
 
 > Landing page: <https://jiacai2050.github.io/menshen/>  
 > Source code: <https://github.com/jiacai2050/menshen>
 
 ## Why menshen?
 
-Using several tools (Claude Code, Cursor, custom scripts) across multiple providers (OpenAI, Anthropic, DeepSeek, OpenRouter, local Ollama or vLLM) creates a few recurring problems when there is no local gateway:
+Using multiple tools (Claude Code, Cursor, scripts) across multiple providers (OpenAI, Anthropic, DeepSeek, OpenRouter, Ollama) without a local gateway leads to familiar friction:
 
-- Upstream API keys get copied into `.env` files and editor settings across projects.
-- Switching models or working around a `429` rate limit means editing every client's configuration.
-- Prompts, tool calls, token counts, and multi-step agent runs are scattered or never recorded locally.
-- Identical requests keep hitting upstream APIs and paying for the same tokens again.
+- Upstream API keys get scattered across `.env` files and editor settings.
+- Switching models or dodging `429` rate limits means editing every client.
+- Prompts, token usage, and multi-step agent runs are hard to inspect locally.
+- Identical requests keep hitting upstream APIs and paying for the same tokens.
 
-menshen handles these locally without routing your traffic or keys through a third-party cloud proxy.
+menshen solves these locally—your keys and traffic never pass through a third-party cloud proxy.
 
 ```mermaid
 flowchart LR
@@ -60,10 +60,8 @@ flowchart LR
 
 ## Features
 
-- Proxies OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) APIs on one port, including SSE streaming.
-- Stores real upstream credentials in `config.toml` (with `${ENV}` expansion) while giving clients a single local gateway token, or passes client auth headers through unchanged when a provider has no `api_key`.
-- Routes requests by exact model name or `*` wildcards, splits traffic by `weight` (with `weight = 0` for cold standby), and rewrites upstream model names using `$0`, `$1`, and `$2` capture placeholders.
-- Retries network errors, `5xx` responses, and `429` rate limits across remaining targets in weight order, rewriting the model name per hop and aborting immediately if the client disconnects.
-- Caches non-streaming JSON and streaming SSE responses in SQLite using canonical SHA-256 keys, replaying matches with `X-Cache: HIT` across providers at zero token cost.
-- Groups stateless Coding Agent turns into chronological workflows under `/sessions` across days, restarts, errors, and context compactions without custom client headers, with Markdown and JSON export.
-- Embeds a Web dashboard on `localhost:8081` with no external CDN calls, showing request and token trends, per-provider and per-model breakdowns, full request/response logs, and session timelines.
+- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary. ([Routing](./routing-and-models.md))
+- **Keep Keys Local**: Inject upstream keys from `config.toml` and expose only a local token to clients, or pass client keys through. ([Configuration](./configuration.md))
+- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and fail over on errors or `429` rate limits. ([Routing](./routing-and-models.md) · [Failover](./failover.md))
+- **Zero-Token Caching**: Replay identical JSON and streaming SSE responses across providers from SQLite. ([Caching](./caching.md))
+- **Offline Dashboard & Sessions**: Embedded Web UI (`localhost:8081`) with usage trends, audit logs, and Coding Agent session timelines. ([Dashboard & Sessions](./dashboard-and-sessions.md))

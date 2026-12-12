@@ -2,9 +2,12 @@ package menshen
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -130,6 +133,14 @@ func LoadConfig(path string) (Config, error) {
 	dec := toml.NewDecoder(bytes.NewReader(content))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
+		var strictErr *toml.StrictMissingError
+		if errors.As(err, &strictErr) {
+			return cfg, fmt.Errorf("parse config %s:\n%s", path, strings.TrimSpace(strictErr.String()))
+		}
+		var decodeErr *toml.DecodeError
+		if errors.As(err, &decodeErr) {
+			return cfg, fmt.Errorf("parse config %s:\n%s", path, strings.TrimSpace(decodeErr.String()))
+		}
 		return cfg, fmt.Errorf("parse config %s: %w", path, err)
 	}
 
@@ -233,4 +244,254 @@ func LoadConfig(path string) (Config, error) {
 	cfg.Storage.Path = expandedStoragePath
 
 	return cfg, nil
+}
+
+// EffectiveConfigView is a sanitized, JSON-friendly snapshot of the running
+// gateway configuration for display in the embedded dashboard.
+type EffectiveConfigView struct {
+	Listen          string                    `json:"listen"`
+	DashboardListen string                    `json:"dashboard_listen"`
+	Verbose         bool                      `json:"verbose"`
+	Auth            EffectiveAuthConfig       `json:"auth"`
+	Storage         EffectiveStorageConfig    `json:"storage"`
+	Cache           EffectiveCacheConfig      `json:"cache"`
+	Providers       []EffectiveProviderConfig `json:"providers"`
+	ModelRoutes     []EffectiveModelRoute     `json:"model_routes"`
+	TOML            string                    `json:"toml"`
+}
+
+type EffectiveAuthConfig struct {
+	Enable   bool   `json:"enable"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	Token    string `json:"token"`
+}
+
+type EffectiveStorageConfig struct {
+	Path          string `json:"path"`
+	RetentionDays int    `json:"retention_days"`
+}
+
+type EffectiveCacheConfig struct {
+	Enable       bool  `json:"enable"`
+	MaxBodyBytes int64 `json:"max_body_bytes"`
+	MaxAge       int64 `json:"max_age"`
+}
+
+type EffectiveProviderConfig struct {
+	Name           string            `json:"name"`
+	BaseURL        string            `json:"base_url"`
+	APIKey         string            `json:"api_key"`
+	HasAPIKey      bool              `json:"has_api_key"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	Capabilities   []string          `json:"capabilities"`
+	Proxy          string            `json:"proxy"`
+	Headers        map[string]string `json:"headers,omitempty"`
+}
+
+type EffectiveModelRoute struct {
+	Pattern string                 `json:"pattern"`
+	Targets []EffectiveModelTarget `json:"targets"`
+}
+
+type EffectiveModelTarget struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Weight   int    `json:"weight"`
+}
+
+// EffectiveView builds a sanitized snapshot of cfg with defaults resolved and
+// all secrets masked.
+func (c Config) EffectiveView() EffectiveConfigView {
+	redactedAuth := AuthConfig{
+		Enable:   c.Auth.Enable,
+		User:     c.Auth.User,
+		Password: maskPassword(c.Auth.Password),
+		Token:    maskSecret(c.Auth.Token),
+	}
+
+	providerNames := slices.Sorted(maps.Keys(c.Providers))
+	providers := make([]EffectiveProviderConfig, 0, len(providerNames))
+	redactedProviders := make(map[string]ProviderConfig, len(providerNames))
+
+	for _, name := range providerNames {
+		p := c.Providers[name]
+		timeoutSec := int(p.EffectiveTimeout() / time.Second)
+		caps := p.Capabilities
+		if len(caps) == 0 {
+			caps = []string{CapOpenAICompletions}
+		} else {
+			caps = slices.Clone(caps)
+		}
+		maskedKey := maskSecret(p.APIKey)
+		maskedProxy := maskProxyURL(p.Proxy)
+		maskedHeaders := maskHeaders(p.Headers)
+
+		providers = append(providers, EffectiveProviderConfig{
+			Name:           name,
+			BaseURL:        p.BaseURL,
+			APIKey:         maskedKey,
+			HasAPIKey:      p.APIKey != "",
+			TimeoutSeconds: timeoutSec,
+			Capabilities:   caps,
+			Proxy:          maskedProxy,
+			Headers:        maskedHeaders,
+		})
+
+		redactedProviders[name] = ProviderConfig{
+			Name:         name,
+			BaseURL:      p.BaseURL,
+			APIKey:       maskedKey,
+			Headers:      maskedHeaders,
+			Proxy:        maskedProxy,
+			Timeout:      Timeout(timeoutSec),
+			Capabilities: caps,
+		}
+	}
+
+	routePatterns := slices.SortedFunc(maps.Keys(c.ModelRoutes), compareRoutePatterns)
+	routes := make([]EffectiveModelRoute, 0, len(routePatterns))
+	redactedRoutes := make(map[string][]ModelTarget, len(routePatterns))
+
+	for _, pattern := range routePatterns {
+		rawTargets := c.ModelRoutes[pattern]
+		targets := make([]EffectiveModelTarget, 0, len(rawTargets))
+		redactedTargets := make([]ModelTarget, 0, len(rawTargets))
+		for _, t := range rawTargets {
+			w := t.EffectiveWeight()
+			targets = append(targets, EffectiveModelTarget{
+				Provider: t.Provider,
+				Model:    t.Model,
+				Weight:   w,
+			})
+			redactedTargets = append(redactedTargets, ModelTarget{
+				Provider: t.Provider,
+				Model:    t.Model,
+				Weight:   Weight(w),
+			})
+		}
+		routes = append(routes, EffectiveModelRoute{
+			Pattern: pattern,
+			Targets: targets,
+		})
+		redactedRoutes[pattern] = redactedTargets
+	}
+
+	redactedCfg := Config{
+		Listen:          c.Listen,
+		DashboardListen: c.DashboardListen,
+		Verbose:         c.Verbose,
+		Auth:            redactedAuth,
+		Providers:       redactedProviders,
+		ModelRoutes:     redactedRoutes,
+		Storage:         c.Storage,
+		Cache:           c.Cache,
+	}
+
+	var tomlText string
+	if raw, err := toml.Marshal(redactedCfg); err == nil {
+		tomlText = strings.TrimSpace(string(raw))
+	}
+
+	return EffectiveConfigView{
+		Listen:          c.Listen,
+		DashboardListen: c.DashboardListen,
+		Verbose:         c.Verbose,
+		Auth: EffectiveAuthConfig{
+			Enable:   redactedAuth.Enable,
+			User:     redactedAuth.User,
+			Password: redactedAuth.Password,
+			Token:    redactedAuth.Token,
+		},
+		Storage: EffectiveStorageConfig{
+			Path:          c.Storage.Path,
+			RetentionDays: c.Storage.RetentionDays,
+		},
+		Cache: EffectiveCacheConfig{
+			Enable:       c.Cache.Enable,
+			MaxBodyBytes: c.Cache.MaxBodyBytes,
+			MaxAge:       c.Cache.MaxAge,
+		},
+		Providers:   providers,
+		ModelRoutes: routes,
+		TOML:        tomlText,
+	}
+}
+
+// compareRoutePatterns orders model route patterns in matching precedence:
+// exact patterns first, then wildcards by longest literal length, then "*".
+func compareRoutePatterns(a, b string) int {
+	rank := func(p string) int {
+		if p == "*" {
+			return 2
+		}
+		if strings.Contains(p, "*") {
+			return 1
+		}
+		return 0
+	}
+	if d := cmp.Compare(rank(a), rank(b)); d != 0 {
+		return d
+	}
+	if rank(a) == 1 {
+		litA := len(strings.ReplaceAll(a, "*", ""))
+		litB := len(strings.ReplaceAll(b, "*", ""))
+		if d := cmp.Compare(litB, litA); d != 0 {
+			return d
+		}
+	}
+	return cmp.Compare(a, b)
+}
+
+func maskPassword(v string) string {
+	if v == "" {
+		return ""
+	}
+	return "********"
+}
+
+func maskSecret(v string) string {
+	if v == "" {
+		return ""
+	}
+	if len(v) <= 8 {
+		return "********"
+	}
+	return v[:3] + "..." + v[len(v)-4:]
+}
+
+func maskProxyURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "********"
+	}
+	return u.Redacted()
+}
+
+func maskHeaders(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for k, v := range headers {
+		if isSensitiveHeader(k) {
+			out[k] = maskSecret(v)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func isSensitiveHeader(name string) bool {
+	lower := strings.ToLower(name)
+	for _, kw := range []string{"authorization", "api-key", "apikey", "token", "secret", "password", "cookie", "credential"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }

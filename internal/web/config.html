@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Config | menshen</title>
+    <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/alpine.min.js"></script>
+    <style>
+        .config-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+        .kv-table td:first-child {
+            width: 38%;
+            color: var(--ink-secondary);
+            font-weight: 500;
+            white-space: nowrap;
+        }
+        .mono-val {
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            word-break: break-all;
+        }
+        .muted-val {
+            color: var(--ink-muted);
+        }
+        .tag-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+        }
+        .target-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+        }
+        .target-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.45rem;
+        }
+        .target-arrow {
+            color: var(--ink-muted);
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+        }
+        .panel-note {
+            font-size: 0.78rem;
+            color: var(--ink-muted);
+            font-weight: 400;
+        }
+        .copy-toml-btn {
+            height: 28px;
+            padding: 0 0.7rem;
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            background: var(--bg-canvas);
+            color: var(--ink-primary);
+            font-family: inherit;
+            font-size: 0.78rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+        }
+        .copy-toml-btn:hover {
+            border-color: var(--border-strong);
+            background: var(--bg-hover);
+        }
+        .toml-pre {
+            margin: 0;
+            padding: 1rem 1.15rem;
+            background: var(--bg-code);
+            color: var(--ink-primary);
+            font-family: var(--font-mono);
+            font-size: var(--text-sm);
+            line-height: 1.55;
+            overflow-x: auto;
+            white-space: pre;
+        }
+        .headers-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+        }
+    </style>
+</head>
+<body x-data="configPage()">
+    <!-- Shared Single-Line Top Navigation -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <a href="/" class="brand">
+                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+                    <line x1="12" y1="7" x2="12" y2="17"/>
+                    <line x1="9" y1="12" x2="9.01" y2="12"/>
+                    <line x1="15" y1="12" x2="15.01" y2="12"/>
+                </svg>
+                <span>门神 menshen</span>
+            </a>
+            <nav class="nav-links" aria-label="Primary">
+                <a href="/" class="nav-link">Overview</a>
+                <a href="/sessions" class="nav-link">Sessions</a>
+                <a href="/logs" class="nav-link">Audit Logs</a>
+                <a href="/config" class="nav-link active">Config</a>
+            </nav>
+        </div>
+
+        <div class="topbar-right">
+            <a href="https://github.com/jiacai2050/menshen" target="_blank" class="topbar-ext">GitHub</a>
+        </div>
+    </header>
+
+    <main class="console-main">
+        <template x-if="error">
+            <div class="large-banner" x-text="error"></div>
+        </template>
+
+        <div x-show="loading" class="muted-val" style="padding: 2rem 0;">Loading effective configuration...</div>
+
+        <div x-show="!loading && cfg" x-cloak class="config-stack">
+            <!-- Summary Strip -->
+            <section class="kpi-strip" aria-label="Configuration summary" style="margin-bottom: 0;">
+                <div class="kpi-card">
+                    <div class="kpi-label">Providers</div>
+                    <div class="kpi-value" x-text="(cfg.providers || []).length"></div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Model routes</div>
+                    <div class="kpi-value" x-text="(cfg.model_routes || []).length"></div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Response cache</div>
+                    <div class="kpi-value" x-text="cfg.cache.enable ? 'Enabled' : 'Disabled'"></div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">Gateway auth</div>
+                    <div class="kpi-value" x-text="cfg.auth.enable ? 'Enabled' : 'Disabled'"></div>
+                </div>
+            </section>
+
+            <!-- Runtime, Auth, Storage & Cache -->
+            <section class="breakdown-grid" aria-label="Runtime settings">
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2 class="panel-title">Gateway &amp; Auth</h2>
+                    </div>
+                    <table class="data-table kv-table">
+                        <tbody>
+                            <tr>
+                                <td>API listen</td>
+                                <td class="mono-val" x-text="cfg.listen"></td>
+                            </tr>
+                            <tr>
+                                <td>Dashboard listen</td>
+                                <td class="mono-val" x-text="cfg.dashboard_listen"></td>
+                            </tr>
+                            <tr>
+                                <td>Verbose logging</td>
+                                <td>
+                                    <span class="status-pill" :class="cfg.verbose ? 'status-ok' : ''" x-text="cfg.verbose ? 'true' : 'false'"></span>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Auth enabled</td>
+                                <td>
+                                    <span class="status-pill" :class="cfg.auth.enable ? 'status-ok' : ''" x-text="cfg.auth.enable ? 'true' : 'false'"></span>
+                                </td>
+                            </tr>
+                            <tr x-show="cfg.auth.enable">
+                                <td>Dashboard user</td>
+                                <td class="mono-val" x-text="cfg.auth.user || '—'"></td>
+                            </tr>
+                            <tr x-show="cfg.auth.enable">
+                                <td>API token</td>
+                                <td class="mono-val" x-text="cfg.auth.token || '—'"></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2 class="panel-title">Storage &amp; Cache</h2>
+                    </div>
+                    <table class="data-table kv-table">
+                        <tbody>
+                            <tr>
+                                <td>SQLite path</td>
+                                <td class="mono-val" x-text="cfg.storage.path"></td>
+                            </tr>
+                            <tr>
+                                <td>Retention days</td>
+                                <td class="mono-val" x-text="cfg.storage.retention_days === 0 ? '0 (keep forever)' : cfg.storage.retention_days + ' days'"></td>
+                            </tr>
+                            <tr>
+                                <td>Cache enabled</td>
+                                <td>
+                                    <span class="status-pill" :class="cfg.cache.enable ? 'status-ok' : ''" x-text="cfg.cache.enable ? 'true' : 'false'"></span>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>Cache max body</td>
+                                <td class="mono-val" x-text="formatBytes(cfg.cache.max_body_bytes)"></td>
+                            </tr>
+                            <tr>
+                                <td>Cache max age</td>
+                                <td class="mono-val" x-text="cfg.cache.max_age === 0 ? '0 (no expiration)' : cfg.cache.max_age + 's'"></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Providers -->
+            <section class="panel" aria-label="Providers">
+                <div class="panel-head">
+                    <h2 class="panel-title">Providers</h2>
+                    <span class="panel-note">Secrets are masked</span>
+                </div>
+                <div style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Base URL</th>
+                                <th>API Key</th>
+                                <th>Capabilities</th>
+                                <th class="num-col">Timeout</th>
+                                <th>Proxy / Headers</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="p in cfg.providers" :key="p.name">
+                                <tr>
+                                    <td class="mono-val" style="font-weight: 600;" x-text="p.name"></td>
+                                    <td class="mono-val" x-text="p.base_url"></td>
+                                    <td>
+                                        <template x-if="p.has_api_key">
+                                            <span class="mono-val" x-text="p.api_key"></span>
+                                        </template>
+                                        <template x-if="!p.has_api_key">
+                                            <span class="param-item">passthrough</span>
+                                        </template>
+                                    </td>
+                                    <td>
+                                        <div class="tag-list">
+                                            <template x-for="cap in p.capabilities" :key="cap">
+                                                <span class="param-item" x-text="cap"></span>
+                                            </template>
+                                        </div>
+                                    </td>
+                                    <td class="num-col mono-val" x-text="p.timeout_seconds === 0 ? 'none' : p.timeout_seconds + 's'"></td>
+                                    <td>
+                                        <div class="headers-list">
+                                            <template x-if="p.proxy">
+                                                <span class="mono-val" x-text="'proxy: ' + p.proxy"></span>
+                                            </template>
+                                            <template x-for="[hk, hv] in Object.entries(p.headers || {})" :key="hk">
+                                                <span class="mono-val" x-text="hk + ': ' + hv"></span>
+                                            </template>
+                                            <template x-if="!p.proxy && (!p.headers || Object.keys(p.headers).length === 0)">
+                                                <span class="muted-val">—</span>
+                                            </template>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Model Routes -->
+            <section class="panel" aria-label="Model routes">
+                <div class="panel-head">
+                    <h2 class="panel-title">Model Routes</h2>
+                    <span class="panel-note">Ordered by match precedence: exact &rarr; longest wildcard &rarr; *</span>
+                </div>
+                <div style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 28%;">Pattern</th>
+                                <th>Targets</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="route in cfg.model_routes" :key="route.pattern">
+                                <tr>
+                                    <td class="mono-val" style="font-weight: 600;" x-text="route.pattern"></td>
+                                    <td>
+                                        <div class="target-list">
+                                            <template x-for="(t, idx) in route.targets" :key="idx">
+                                                <div class="target-row">
+                                                    <span class="param-item" style="font-weight: 600;" x-text="t.provider"></span>
+                                                    <template x-if="t.model">
+                                                        <span class="target-arrow">&rarr;</span>
+                                                    </template>
+                                                    <template x-if="t.model">
+                                                        <span class="mono-val" x-text="t.model"></span>
+                                                    </template>
+                                                    <span class="status-pill" :class="t.weight === 0 ? 'status-cancel' : 'status-ok'" x-text="t.weight === 0 ? 'standby (0)' : 'weight ' + t.weight"></span>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                            <template x-if="!cfg.model_routes || cfg.model_routes.length === 0">
+                                <tr>
+                                    <td colspan="2" class="muted-val">No model routes configured.</td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Effective TOML -->
+            <section class="panel" aria-label="Effective TOML">
+                <div class="panel-head">
+                    <h2 class="panel-title">Effective TOML</h2>
+                    <button type="button" class="copy-toml-btn" @click="copyTOML()" x-text="copied ? 'Copied' : 'Copy TOML'"></button>
+                </div>
+                <pre class="toml-pre" x-text="cfg.toml"></pre>
+            </section>
+        </div>
+    </main>
+
+    <footer class="console-footer">
+        <span>门神 menshen · Effective Configuration</span>
+        <span>All secrets are redacted before rendering</span>
+    </footer>
+
+    <script>
+        function configPage() {
+            return {
+                loading: true,
+                error: '',
+                cfg: null,
+                copied: false,
+
+                async init() {
+                    try {
+                        const res = await fetch('/__report/config');
+                        if (!res.ok) {
+                            throw new Error(`HTTP ${res.status}`);
+                        }
+                        this.cfg = await res.json();
+                    } catch (err) {
+                        this.error = 'Failed to load configuration: ' + err.message;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+
+                formatBytes(n) {
+                    if (!n || n <= 0) return '0 (unlimited)';
+                    if (n >= 1024 * 1024 && n % (1024 * 1024) === 0) {
+                        return (n / (1024 * 1024)) + ' MiB (' + n.toLocaleString() + ' B)';
+                    }
+                    if (n >= 1024 && n % 1024 === 0) {
+                        return (n / 1024) + ' KiB (' + n.toLocaleString() + ' B)';
+                    }
+                    return n.toLocaleString() + ' B';
+                },
+
+                async copyTOML() {
+                    if (!this.cfg || !this.cfg.toml) return;
+                    try {
+                        await navigator.clipboard.writeText(this.cfg.toml);
+                        this.copied = true;
+                        setTimeout(() => { this.copied = false; }, 1600);
+                    } catch (_) {}
+                }
+            };
+        }
+    </script>
+</body>
+</html>

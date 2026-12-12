@@ -1870,3 +1870,141 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 		t.Fatalf("unconfigured model: code=%d body=%q, want 400", recUnknown.Code, recUnknown.Body.String())
 	}
 }
+
+func TestDashboardConfigPageAndReport(t *testing.T) {
+	cfg := Config{
+		Listen:          ":8080",
+		DashboardListen: "localhost:8081",
+		Verbose:         true,
+		Auth: AuthConfig{
+			Enable:   true,
+			User:     "admin",
+			Password: "super-secret-password",
+			Token:    "gw-token-super-secret-9999",
+		},
+		Providers: map[string]ProviderConfig{
+			"openai": {
+				Name:    "openai",
+				BaseURL: "https://api.openai.com/v1",
+				APIKey:  "sk-openai-live-secret-1234",
+				Proxy:   "http://proxyuser:proxypass-secret@127.0.0.1:7890",
+				Headers: map[string]string{
+					"X-Custom-Header": "visible-value",
+					"X-Api-Key":       "header-secret-value-5678",
+				},
+			},
+			"local": {
+				Name:         "local",
+				BaseURL:      "http://127.0.0.1:11434/v1",
+				Timeout:      Timeout(0),
+				Capabilities: []string{CapOpenAICompletions, CapAnthropicMessages},
+			},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"*":       {{Provider: "local"}},
+			"gpt-*":   {{Provider: "openai", Weight: Weight(5)}, {Provider: "local", Weight: Weight(0)}},
+			"gpt-4o":  {{Provider: "openai"}},
+			"gpt-4-*": {{Provider: "openai", Model: "openai/$0"}},
+		},
+		Storage: StorageConfig{Path: "./data/menshen.db", RetentionDays: 90},
+		Cache:   CacheConfig{Enable: true, MaxBodyBytes: 5 << 20, MaxAge: 3600},
+	}
+
+	gateway, err := NewGateway(cfg, nil)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+
+	// 1. Unauthenticated requests to /config and /__report/config are rejected
+	for _, p := range []string{"/config", "/__report/config"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		gateway.ServeWebHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("GET %s without auth: status = %d, want 401", p, rec.Code)
+		}
+	}
+
+	// 2. Authenticated GET /config serves the HTML page
+	pageReq := httptest.NewRequest(http.MethodGet, "/config", nil)
+	pageReq.SetBasicAuth("admin", "super-secret-password")
+	pageRec := httptest.NewRecorder()
+	gateway.ServeWebHTTP(pageRec, pageReq)
+	if pageRec.Code != http.StatusOK {
+		t.Fatalf("GET /config status = %d, want 200", pageRec.Code)
+	}
+	if !strings.Contains(pageRec.Body.String(), "<title>Config | menshen</title>") {
+		t.Fatalf("GET /config unexpected HTML body")
+	}
+
+	// 3. Authenticated GET /__report/config returns sanitized effective config
+	apiReq := httptest.NewRequest(http.MethodGet, "/__report/config", nil)
+	apiReq.SetBasicAuth("admin", "super-secret-password")
+	apiRec := httptest.NewRecorder()
+	gateway.ServeWebHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusOK {
+		t.Fatalf("GET /__report/config status = %d, want 200", apiRec.Code)
+	}
+	if got := apiRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+
+	rawBody := apiRec.Body.String()
+	for _, secret := range []string{
+		"super-secret-password",
+		"gw-token-super-secret-9999",
+		"sk-openai-live-secret-1234",
+		"proxypass-secret",
+		"header-secret-value-5678",
+	} {
+		if strings.Contains(rawBody, secret) {
+			t.Fatalf("GET /__report/config leaked secret %q in response", secret)
+		}
+	}
+
+	var view EffectiveConfigView
+	if err := json.Unmarshal(apiRec.Body.Bytes(), &view); err != nil {
+		t.Fatalf("decode config view: %v", err)
+	}
+
+	if view.Listen != ":8080" || view.DashboardListen != "localhost:8081" || !view.Verbose {
+		t.Fatalf("unexpected top-level view: %+v", view)
+	}
+	if view.Auth.Password != "********" || view.Auth.Token != "gw-...9999" {
+		t.Fatalf("unexpected masked auth: %+v", view.Auth)
+	}
+	if len(view.Providers) != 2 {
+		t.Fatalf("len(providers) = %d, want 2", len(view.Providers))
+	}
+	// Providers are sorted alphabetically: local, openai
+	if view.Providers[0].Name != "local" || view.Providers[0].TimeoutSeconds != 0 || view.Providers[0].HasAPIKey {
+		t.Fatalf("unexpected local provider view: %+v", view.Providers[0])
+	}
+	openai := view.Providers[1]
+	if openai.Name != "openai" || openai.TimeoutSeconds != 300 || !openai.HasAPIKey || openai.APIKey != "sk-...1234" {
+		t.Fatalf("unexpected openai provider view: %+v", openai)
+	}
+	if openai.Headers["X-Custom-Header"] != "visible-value" || openai.Headers["X-Api-Key"] != "hea...5678" {
+		t.Fatalf("unexpected openai headers: %+v", openai.Headers)
+	}
+
+	// Model routes are ordered by precedence: exact ("gpt-4o") -> longest wildcard ("gpt-4-*", "gpt-*") -> "*"
+	wantOrder := []string{"gpt-4o", "gpt-4-*", "gpt-*", "*"}
+	if len(view.ModelRoutes) != len(wantOrder) {
+		t.Fatalf("len(model_routes) = %d, want %d", len(view.ModelRoutes), len(wantOrder))
+	}
+	for i, want := range wantOrder {
+		if view.ModelRoutes[i].Pattern != want {
+			t.Fatalf("model_routes[%d].pattern = %q, want %q", i, view.ModelRoutes[i].Pattern, want)
+		}
+	}
+	if view.ModelRoutes[0].Targets[0].Weight != 1 {
+		t.Fatalf("default target weight = %d, want 1", view.ModelRoutes[0].Targets[0].Weight)
+	}
+	if view.ModelRoutes[2].Targets[1].Weight != 0 {
+		t.Fatalf("standby target weight = %d, want 0", view.ModelRoutes[2].Targets[1].Weight)
+	}
+	if !strings.Contains(view.TOML, "dashboard_listen") || !strings.Contains(view.TOML, "[providers.openai]") {
+		t.Fatalf("unexpected effective TOML:\n%s", view.TOML)
+	}
+}

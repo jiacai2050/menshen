@@ -366,7 +366,7 @@ base_url = "https://api.openai.com/v1"
 [upstream]
 timeout = 60
 `,
-			wantErr: "parse config",
+			wantErr: "upstream",
 		},
 		{
 			name: "removed provider weight",
@@ -375,7 +375,7 @@ timeout = 60
 base_url = "https://api.openai.com/v1"
 weight = 1
 `,
-			wantErr: "parse config",
+			wantErr: "weight",
 		},
 		{
 			name: "removed logging section",
@@ -385,7 +385,15 @@ base_url = "https://api.openai.com/v1"
 [logging]
 log_request_body = false
 `,
-			wantErr: "parse config",
+			wantErr: "logging",
+		},
+		{
+			name: "invalid toml syntax",
+			toml: `
+[providers.openai]
+base_url = "unterminated
+`,
+			wantErr: "unterminated",
 		},
 		{
 			name: "negative retention_days",

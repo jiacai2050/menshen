@@ -32,6 +32,7 @@ const (
 	reportLogDetailPath     = "/__report/log"
 	reportSessionsPath      = "/__report/sessions"
 	reportSessionDetailPath = "/__report/session-detail"
+	reportConfigPath        = "/__report/config"
 )
 
 const statusClientClosedRequest = 499
@@ -207,6 +208,10 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			g.handleSessionsPage(w)
 			return
 		}
+		if r.URL.Path == "/config" || strings.HasPrefix(r.URL.Path, "/config/") {
+			g.handleConfigPage(w)
+			return
+		}
 	}
 
 	if strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -239,6 +244,9 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case reportSessionDetailPath:
 			g.handleSessionDetailReport(w, r)
+			return
+		case reportConfigPath:
+			g.handleConfigReport(w, r)
 			return
 		}
 	}
@@ -720,10 +728,30 @@ func (g *Gateway) handleLogsPage(w http.ResponseWriter) {
 	_, _ = w.Write(content)
 }
 
+func (g *Gateway) handleConfigReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(g.cfg.EffectiveView())
+}
+
 func (g *Gateway) handleSessionsPage(w http.ResponseWriter) {
 	content, err := web.Assets.ReadFile("sessions.html")
 	if err != nil {
 		http.Error(w, "sessions page not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(content)
+}
+
+func (g *Gateway) handleConfigPage(w http.ResponseWriter) {
+	content, err := web.Assets.ReadFile("config.html")
+	if err != nil {
+		http.Error(w, "config page not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

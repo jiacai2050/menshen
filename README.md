@@ -29,12 +29,11 @@ flowchart LR
 
 ## Highlights
 
-- **Multi-Protocol Proxy**: Speaks OpenAI (`/v1/chat/completions`, `/v1/responses`) and Anthropic (`/v1/messages`) natively on one port.
-- **Auth Injection & BYOK**: Keep real upstream API keys in `config.toml` (with `${ENV}` expansion) and expose only a local gateway token to clients.
-- **Model Routing & Mapping**: Route by exact name or `*` wildcards, split traffic by `weight` (`weight = 0` for cold standby), and rewrite upstream model names with `$0`, `$1`, `$2` placeholders—or pin explicitly via `/provider/<name>/...`.
-- **Automatic Failover**: Retries network errors, `5xx`, and `429` rate limits across remaining targets in weight order, rewriting model names per hop.
-- **Deterministic Caching**: Replays identical non-streaming JSON and streaming SSE responses (`X-Cache: HIT`) across providers at zero token cost.
-- **Offline Dashboard & Sessions**: Embedded Web UI (`localhost:8081`, zero CDN calls) with usage trends, payload inspection, and automatic multi-turn Coding Agent workflow aggregation (`/sessions`) with Markdown/JSON export.
+- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy in a single binary.
+- **Keep Keys Local**: Inject upstream API keys from `config.toml`; clients only see a local token.
+- **Routing & Failover**: Route models with wildcards, rewrite names, and fail over automatically on errors or rate limits.
+- **Zero-Token Caching**: Replay identical JSON and streaming SSE responses across providers.
+- **Built-in Dashboard & Sessions**: Offline Web UI for usage trends, audit logs, and Coding Agent session timelines.
 
 | Overview & Trends | Audit Logs |
 | :---: | :---: |
