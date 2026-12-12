@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Route Tester | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/app.js"></script>
     <script defer src="/assets/alpine.min.js"></script>
     <style>
         .tester-stack {
@@ -150,22 +151,7 @@
     <!-- Shared Single-Line Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
-            <a href="/" class="brand">
-                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
-                    <line x1="12" y1="7" x2="12" y2="17"/>
-                    <line x1="9" y1="12" x2="9.01" y2="12"/>
-                    <line x1="15" y1="12" x2="15.01" y2="12"/>
-                </svg>
-                <span>门神 menshen</span>
-            </a>
-            <nav class="nav-links" aria-label="Primary">
-                <a href="/" class="nav-link">Overview</a>
-                <a href="/sessions" class="nav-link">Sessions</a>
-                <a href="/logs" class="nav-link">Audit Logs</a>
-                <a href="/routes" class="nav-link active">Route Tester</a>
-                <a href="/config" class="nav-link">Config</a>
-            </nav>
+            {{NAV}}
         </div>
 
         <div class="topbar-right">
@@ -175,6 +161,10 @@
 
     <main class="console-main">
         <div class="tester-stack">
+            <template x-if="error">
+                <div class="error-box" x-text="error"></div>
+            </template>
+
             <!-- Input Form -->
             <section class="panel" aria-label="Route simulation input">
                 <div class="panel-head">
@@ -365,10 +355,7 @@
         </div>
     </main>
 
-    <footer class="console-footer">
-        <span>门神 menshen {{VERSION}}</span>
-        <span>Exact match &rarr; longest wildcard &rarr; * catch-all</span>
-    </footer>
+    {{FOOTER}}
 
     <script>
         function routeTesterPage() {
@@ -379,16 +366,16 @@
                 providers: [],
                 routes: [],
                 result: null,
+                error: '',
 
                 async init() {
                     try {
-                        const res = await fetch('/__report/config');
-                        if (res.ok) {
-                            const cfg = await res.json();
-                            this.providers = cfg.providers || [];
-                            this.routes = cfg.model_routes || [];
-                        }
-                    } catch (_) {}
+                        const cfg = await fetchJSON('/__report/config');
+                        this.providers = cfg.providers || [];
+                        this.routes = cfg.model_routes || [];
+                    } catch (err) {
+                        this.error = 'Failed to load configuration: ' + err.message;
+                    }
                 },
 
                 async runTest() {
@@ -400,11 +387,12 @@
                         params.set('provider', this.pinnedProvider);
                     }
                     try {
-                        const res = await fetch('/__report/route-test?' + params.toString());
-                        if (res.ok) {
-                            this.result = await res.json();
-                        }
-                    } catch (_) {}
+                        this.result = await fetchJSON('/__report/route-test?' + params.toString());
+                        this.error = '';
+                    } catch (err) {
+                        this.result = null;
+                        this.error = 'Route test failed: ' + err.message;
+                    }
                 },
 
                 tryPattern(pattern) {

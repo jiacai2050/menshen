@@ -5,28 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sessions | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/app.js"></script>
     <script defer src="/assets/alpine.min.js"></script>
 </head>
 <body class="workspace-body" x-data="sessionsWorkspace()">
     <!-- Single-line Full-Width Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
-            <a href="/" class="brand">
-                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
-                    <line x1="12" y1="7" x2="12" y2="17"/>
-                    <line x1="9" y1="12" x2="9.01" y2="12"/>
-                    <line x1="15" y1="12" x2="15.01" y2="12"/>
-                </svg>
-                <span>门神 menshen</span>
-            </a>
-            <nav class="nav-links" aria-label="Primary">
-                <a href="/" class="nav-link">Overview</a>
-                <a href="/sessions" class="nav-link active">Sessions</a>
-                <a href="/logs" class="nav-link">Audit Logs</a>
-                <a href="/routes" class="nav-link">Route Tester</a>
-                <a href="/config" class="nav-link">Config</a>
-            </nav>
+            {{NAV}}
         </div>
 
         <div class="topbar-right">
@@ -93,6 +79,10 @@
                 </template>
             </div>
 
+            <div class="load-more" x-show="hasMoreSessions" style="padding: 0.5rem 1rem;">
+                <button type="button" class="btn" @click="loadMoreSessions()" :disabled="loading">Load more sessions</button>
+            </div>
+
             <div class="sidebar-footer">
                 <span x-text="filteredSessions().length + ' sessions'"></span>
                 <span>&middot;</span>
@@ -104,6 +94,10 @@
 
         <!-- Right Stage: Full-Width Workflow Reader -->
         <main class="stage">
+            <template x-if="error">
+                <div class="large-banner" style="margin: 1rem;" x-text="error"></div>
+            </template>
+
             <!-- Empty / No Selection State -->
             <template x-if="!activeSessionId && !detailLoading">
                 <div class="empty-state">
@@ -316,7 +310,7 @@
 
                             <!-- MODE 2: Raw JSON -->
                             <template x-if="viewMode === 'raw'">
-                                <pre class="raw-json" x-text="JSON.stringify(selectedSession, null, 2)"></pre>
+                                <pre class="raw-json" x-text="rawSessionJSON()"></pre>
                             </template>
                         </div>
                     </div>
@@ -331,6 +325,8 @@
                 days: 14,
                 sessions: [],
                 loading: false,
+                error: '',
+                hasMoreSessions: false,
                 searchQuery: '',
                 multiTurnOnly: true,
                 activeSessionId: '',
@@ -339,6 +335,8 @@
                 viewMode: 'timeline',
                 visibleSteps: 30,
                 copiedTarget: '',
+                _rawCacheKey: '',
+                _rawCacheVal: '',
 
                 async init() {
                     const urlId = this.getSessionIdFromLocation();
@@ -383,12 +381,29 @@
                     this.loading = true;
                     try {
                         const minTurns = this.multiTurnOnly ? 2 : 1;
-                        const res = await fetch(`/__report/sessions?days=${this.days}&min_turns=${minTurns}`);
-                        const data = await res.json();
+                        const data = await fetchJSON(`/__report/sessions?days=${this.days}&min_turns=${minTurns}&limit=200&offset=0`);
                         this.sessions = data || [];
+                        this.hasMoreSessions = this.sessions.length === 200;
+                        this.error = '';
                     } catch (err) {
-                        console.error('Failed to fetch sessions:', err);
+                        this.error = 'Failed to load sessions: ' + err.message;
                         this.sessions = [];
+                        this.hasMoreSessions = false;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+
+                async loadMoreSessions() {
+                    this.loading = true;
+                    try {
+                        const minTurns = this.multiTurnOnly ? 2 : 1;
+                        const data = await fetchJSON(`/__report/sessions?days=${this.days}&min_turns=${minTurns}&limit=200&offset=${this.sessions.length}`);
+                        const batch = data || [];
+                        this.sessions = this.sessions.concat(batch);
+                        this.hasMoreSessions = batch.length === 200;
+                    } catch (err) {
+                        this.error = 'Failed to load more sessions: ' + err.message;
                     } finally {
                         this.loading = false;
                     }
@@ -434,9 +449,7 @@
                     }
 
                     try {
-                        const res = await fetch(`/__report/session-detail?id=${encodeURIComponent(id)}`);
-                        if (!res.ok) throw new Error('HTTP ' + res.status);
-                        const data = await res.json();
+                        const data = await fetchJSON(`/__report/session-detail?id=${encodeURIComponent(id)}`);
                         if (Array.isArray(data.steps)) {
                             data.steps.forEach(s => Object.freeze(s));
                             Object.freeze(data.steps);
@@ -449,8 +462,8 @@
                             });
                         }
                     } catch (err) {
-                        console.error('Failed to fetch session detail:', err);
                         if (this.activeSessionId === id) {
+                            this.error = 'Failed to load session detail: ' + err.message;
                             this.selectedSession = null;
                         }
                     } finally {
@@ -473,24 +486,16 @@
                         this.copiedTarget = target;
                         setTimeout(() => { if (this.copiedTarget === target) this.copiedTarget = ''; }, 1800);
                     };
-                    const fallbackCopy = () => {
-                        const ta = document.createElement('textarea');
-                        ta.value = text;
-                        ta.style.position = 'fixed';
-                        ta.style.opacity = '0';
-                        document.body.appendChild(ta);
-                        ta.select();
-                        try {
-                            if (document.execCommand('copy')) markCopied();
-                        } finally {
-                            document.body.removeChild(ta);
-                        }
-                    };
-                    if (navigator.clipboard && window.isSecureContext) {
-                        navigator.clipboard.writeText(text).then(markCopied).catch(fallbackCopy);
-                        return;
-                    }
-                    fallbackCopy();
+                    copyToClipboard(text).then(markCopied).catch(() => { this.error = 'Clipboard copy failed'; });
+                },
+
+                rawSessionJSON() {
+                    if (!this.selectedSession) return '';
+                    const key = this.selectedSession.id;
+                    if (key === this._rawCacheKey) return this._rawCacheVal;
+                    this._rawCacheKey = key;
+                    this._rawCacheVal = JSON.stringify(this.selectedSession, null, 2);
+                    return this._rawCacheVal;
                 },
 
                 copyPermalink() {
@@ -506,11 +511,11 @@
                     lines.push(`# ${s.title || s.id}`);
                     lines.push('');
                     lines.push(`- **Session ID**: \`${s.id}\``);
-                    lines.push(`- **Time**: ${this.formatDate(s.started_at)} to ${this.formatDate(s.last_active_at)}`);
+                    lines.push(`- **Time**: ${formatDate(s.started_at)} to ${formatDate(s.last_active_at)}`);
                     lines.push(`- **Turns**: ${s.turns} | **Tool Calls**: ${s.tool_calls} | **Compacted**: ${s.compacted_count}`);
                     lines.push(`- **Models**: ${(s.models || []).join(', ') || '-'} | **Providers**: ${(s.providers || []).join(', ') || '-'}`);
-                    lines.push(`- **Tokens**: ${this.formatNumber(s.total_tokens)} (prompt: ${this.formatNumber(s.prompt_tokens)}, completion: ${this.formatNumber(s.completion_tokens)}, cached: ${this.formatNumber(s.cached_tokens)})`);
-                    lines.push(`- **Total Duration**: ${this.formatDuration(s.total_duration_ms)}`);
+                    lines.push(`- **Tokens**: ${formatNumber(s.total_tokens)} (prompt: ${formatNumber(s.prompt_tokens)}, completion: ${formatNumber(s.completion_tokens)}, cached: ${formatNumber(s.cached_tokens)})`);
+                    lines.push(`- **Total Duration**: ${formatDuration(s.total_duration_ms)}`);
                     lines.push('');
 
                     if (s.system_prompt) {
@@ -532,7 +537,7 @@
                             lines.push('');
                         }
 
-                        lines.push(`## Step ${step.index} (${this.formatDate(step.created_at)} · ${step.model || '-'} · ${this.formatDuration(step.duration_ms)} · ${this.formatNumber(step.total_tokens)} tok)`);
+                        lines.push(`## Step ${step.index} (${formatDate(step.created_at)} · ${step.model || '-'} · ${formatDuration(step.duration_ms)} · ${formatNumber(step.total_tokens)} tok)`);
                         lines.push('');
 
                         for (const msg of (step.new_messages || [])) {
@@ -583,7 +588,7 @@
                                 lines.push(`<summary>Tool call: <code>${tc.name || 'tool'}</code></summary>`);
                                 lines.push('');
                                 lines.push('```json');
-                                lines.push(this.formatJSONPretty(tc.arguments));
+                                lines.push(formatJSONPretty(tc.arguments));
                                 lines.push('```');
                                 lines.push('</details>');
                                 lines.push('');
@@ -611,18 +616,6 @@
                     this.downloadFile(`${this.selectedSession.id}.json`, JSON.stringify(this.selectedSession, null, 2), 'application/json;charset=utf-8');
                 },
 
-                downloadFile(filename, content, mime) {
-                    const blob = new Blob([content], { type: mime });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = filename;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
-                },
-
                 roleLabel(role) {
                     const map = { user: 'User', assistant: 'Assistant', tool: 'Tool', system: 'System' };
                     return map[role] || (role ? role.charAt(0).toUpperCase() + role.slice(1) : 'User');
@@ -632,51 +625,11 @@
                     return code === 499 ? '499 Canceled' : `HTTP ${code || '-'}`;
                 },
 
-                formatDate(ts) {
-                    if (!ts) return '-';
-                    const d = new Date(ts);
-                    const pad = n => String(n).padStart(2, '0');
-                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-                },
-
-                formatRelativeTime(ts) {
-                    if (!ts) return '-';
-                    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-                    if (diffSec < 60) return 'now';
-                    const min = Math.floor(diffSec / 60);
-                    if (min < 60) return `${min}m ago`;
-                    const hr = Math.floor(min / 60);
-                    if (hr < 24) return `${hr}h ago`;
-                    const d = Math.floor(hr / 24);
-                    if (d < 30) return `${d}d ago`;
-                    return this.formatDate(ts).slice(5, 10);
-                },
-
-                formatDuration(ms) {
-                    if (!ms && ms !== 0) return '-';
-                    if (ms < 1000) return `${ms}ms`;
-                    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-                    return `${(ms / 60000).toFixed(1)}m`;
-                },
-
                 formatCompactTokens(n) {
                     n = n || 0;
                     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M tok`;
                     if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k tok`;
                     return `${n} tok`;
-                },
-
-                formatNumber(n) {
-                    return (n || 0).toLocaleString();
-                },
-
-                formatJSONPretty(str) {
-                    if (!str) return '';
-                    try {
-                        return JSON.stringify(JSON.parse(str), null, 2);
-                    } catch {
-                        return str;
-                    }
                 }
             };
         }

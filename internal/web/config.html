@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Config | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/app.js"></script>
     <script defer src="/assets/alpine.min.js"></script>
     <style>
         .config-stack {
@@ -91,22 +92,7 @@
     <!-- Shared Single-Line Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
-            <a href="/" class="brand">
-                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
-                    <line x1="12" y1="7" x2="12" y2="17"/>
-                    <line x1="9" y1="12" x2="9.01" y2="12"/>
-                    <line x1="15" y1="12" x2="15.01" y2="12"/>
-                </svg>
-                <span>门神 menshen</span>
-            </a>
-            <nav class="nav-links" aria-label="Primary">
-                <a href="/" class="nav-link">Overview</a>
-                <a href="/sessions" class="nav-link">Sessions</a>
-                <a href="/logs" class="nav-link">Audit Logs</a>
-                <a href="/routes" class="nav-link">Route Tester</a>
-                <a href="/config" class="nav-link active">Config</a>
-            </nav>
+            {{NAV}}
         </div>
 
         <div class="topbar-right">
@@ -204,11 +190,11 @@
                             </tr>
                             <tr>
                                 <td>Cache max body</td>
-                                <td class="mono-val" x-text="formatBytes(cfg.cache.max_body_bytes)"></td>
+                                <td class="mono-val" x-text="cfg.cache.max_body_bytes > 0 ? formatBytes(cfg.cache.max_body_bytes) + ' (' + formatNumber(cfg.cache.max_body_bytes) + ' B)' : '0 (unlimited)'"></td>
                             </tr>
                             <tr>
                                 <td>Cache max age</td>
-                                <td class="mono-val" x-text="cfg.cache.max_age === 0 ? '0 (no expiration)' : cfg.cache.max_age + 's'"></td>
+                                <td class="mono-val" x-text="cfg.cache.max_age === 0 ? '0 (no expiration)' : formatSeconds(cfg.cache.max_age)"></td>
                             </tr>
                         </tbody>
                     </table>
@@ -331,10 +317,7 @@
         </div>
     </main>
 
-    <footer class="console-footer">
-        <span>门神 menshen {{VERSION}}</span>
-        <span>All secrets are redacted before rendering</span>
-    </footer>
+    {{FOOTER}}
 
     <script>
         function configPage() {
@@ -346,11 +329,7 @@
 
                 async init() {
                     try {
-                        const res = await fetch('/__report/config');
-                        if (!res.ok) {
-                            throw new Error(`HTTP ${res.status}`);
-                        }
-                        this.cfg = await res.json();
+                        this.cfg = await fetchJSON('/__report/config');
                     } catch (err) {
                         this.error = 'Failed to load configuration: ' + err.message;
                     } finally {
@@ -358,24 +337,15 @@
                     }
                 },
 
-                formatBytes(n) {
-                    if (!n || n <= 0) return '0 (unlimited)';
-                    if (n >= 1024 * 1024 && n % (1024 * 1024) === 0) {
-                        return (n / (1024 * 1024)) + ' MiB (' + n.toLocaleString() + ' B)';
-                    }
-                    if (n >= 1024 && n % 1024 === 0) {
-                        return (n / 1024) + ' KiB (' + n.toLocaleString() + ' B)';
-                    }
-                    return n.toLocaleString() + ' B';
-                },
-
                 async copyTOML() {
                     if (!this.cfg || !this.cfg.toml) return;
                     try {
-                        await navigator.clipboard.writeText(this.cfg.toml);
+                        await copyToClipboard(this.cfg.toml);
                         this.copied = true;
                         setTimeout(() => { this.copied = false; }, 1600);
-                    } catch (_) {}
+                    } catch (_) {
+                        this.error = 'Clipboard copy failed';
+                    }
                 }
             };
         }

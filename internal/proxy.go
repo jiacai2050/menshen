@@ -722,11 +722,34 @@ func (g *Gateway) getDays(r *http.Request) int {
 	daysStr := r.URL.Query().Get("days")
 	days := 14 // default
 	if daysStr != "" {
-		if d, err := strconv.Atoi(daysStr); err == nil && d > 0 {
+		if d, err := strconv.Atoi(daysStr); err == nil && d > 0 && d <= 365 {
 			days = d
 		}
 	}
 	return days
+}
+
+var webNavTemplate = sync.OnceValue(func() string {
+	raw, _ := web.Assets.ReadFile("nav.html")
+	return string(raw)
+})
+
+var webFooterHTML = sync.OnceValue(func() string {
+	raw, _ := web.Assets.ReadFile("footer.html")
+	return string(raw)
+})
+
+// webNav renders the shared top navigation with the active link marked.
+func webNav(active string) string {
+	nav := webNavTemplate()
+	for _, path := range []string{"/", "/sessions", "/logs", "/routes", "/config"} {
+		marker := ""
+		if path == active {
+			marker = " active"
+		}
+		nav = strings.ReplaceAll(nav, "{{ACTIVE:"+path+"}}", marker)
+	}
+	return nav
 }
 
 func (g *Gateway) serveWebPage(w http.ResponseWriter, filename, label string) {
@@ -739,7 +762,16 @@ func (g *Gateway) serveWebPage(w http.ResponseWriter, filename, label string) {
 	if version == "" {
 		version = "dev"
 	}
-	rendered := strings.ReplaceAll(string(content), "{{VERSION}}", html.EscapeString(version))
+	active := map[string]string{
+		"index.html":    "/",
+		"logs.html":     "/logs",
+		"sessions.html": "/sessions",
+		"config.html":   "/config",
+		"routes.html":   "/routes",
+	}[filename]
+	rendered := strings.ReplaceAll(string(content), "{{NAV}}", webNav(active))
+	rendered = strings.ReplaceAll(rendered, "{{FOOTER}}", webFooterHTML())
+	rendered = strings.ReplaceAll(rendered, "{{VERSION}}", html.EscapeString(version))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.WriteString(w, rendered)
 }

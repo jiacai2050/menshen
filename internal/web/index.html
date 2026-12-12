@@ -5,43 +5,34 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Overview | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/app.js"></script>
     <script defer src="/assets/alpine.min.js"></script>
-    <script src="/assets/chart.min.js"></script>
+    <script defer src="/assets/chart.min.js"></script>
 </head>
 <body x-data="overviewPage()">
     <!-- Shared Single-Line Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
-            <a href="/" class="brand">
-                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
-                    <line x1="12" y1="7" x2="12" y2="17"/>
-                    <line x1="9" y1="12" x2="9.01" y2="12"/>
-                    <line x1="15" y1="12" x2="15.01" y2="12"/>
-                </svg>
-                <span>门神 menshen</span>
-            </a>
-            <nav class="nav-links" aria-label="Primary">
-                <a href="/" class="nav-link active">Overview</a>
-                <a href="/sessions" class="nav-link">Sessions</a>
-                <a href="/logs" class="nav-link">Audit Logs</a>
-                <a href="/routes" class="nav-link">Route Tester</a>
-                <a href="/config" class="nav-link">Config</a>
-            </nav>
+            {{NAV}}
         </div>
 
         <div class="topbar-right">
-            <select class="period-select" aria-label="Time window" x-model="days" @change="refreshData()">
+            <select class="period-select" aria-label="Time window" x-model="days" @change="changeDays()">
                 <option value="7">Last 7 days</option>
                 <option value="14">Last 14 days</option>
                 <option value="30">Last 30 days</option>
                 <option value="90">Last 90 days</option>
             </select>
+            <span x-show="loading" x-cloak style="color: var(--ink-muted); font-size: var(--text-sm);">Loading...</span>
             <a href="https://github.com/jiacai2050/menshen" target="_blank" class="topbar-ext">GitHub</a>
         </div>
     </header>
 
     <main class="console-main">
+        <template x-if="error">
+            <div class="large-banner" x-text="error"></div>
+        </template>
+
         <!-- KPI Summary Strip -->
         <section class="kpi-strip" aria-label="Usage summary">
             <div class="kpi-card">
@@ -156,12 +147,18 @@
         </section>
     </main>
 
-    <footer class="console-footer">
-        <span>门神 menshen {{VERSION}}</span>
-        <span>Built with Go and SQLite</span>
-    </footer>
+    {{FOOTER}}
 
     <script>
+        function chartTheme() {
+            const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            return {
+                isDark,
+                textColor: isDark ? '#9ca3af' : '#6b7280',
+                gridColor: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(17, 24, 39, 0.06)'
+            };
+        }
+
         function overviewPage() {
             return {
                 days: 14,
@@ -169,6 +166,8 @@
                 models: [],
                 providers: [],
                 daily: [],
+                loading: false,
+                error: '',
                 requestsChart: null,
                 usageChart: null,
                 init() {
@@ -183,16 +182,37 @@
                         });
                     }
                     this.refreshData();
+                    setInterval(() => {
+                        if (!document.hidden) this.refreshData();
+                    }, 30000);
                 },
-                refreshData() {
+                changeDays() {
+                    const url = new URL(window.location);
+                    url.searchParams.set('days', this.days);
+                    history.replaceState(null, '', url);
+                    this.refreshData();
+                },
+                async refreshData() {
+                    this.loading = true;
                     const params = '?days=' + this.days;
-                    fetch('/__report/summary' + params).then(res => res.json()).then(data => this.summary = data || {});
-                    fetch('/__report/models' + params).then(res => res.json()).then(data => this.models = data || []);
-                    fetch('/__report/providers' + params).then(res => res.json()).then(data => this.providers = data || []);
-                    fetch('/__report/daily' + params).then(res => res.json()).then(data => {
-                        this.daily = data || [];
+                    try {
+                        const [summary, models, providers, daily] = await Promise.all([
+                            fetchJSON('/__report/summary' + params),
+                            fetchJSON('/__report/models' + params),
+                            fetchJSON('/__report/providers' + params),
+                            fetchJSON('/__report/daily' + params)
+                        ]);
+                        this.summary = summary || {};
+                        this.models = models || [];
+                        this.providers = providers || [];
+                        this.daily = daily || [];
+                        this.error = '';
                         this.renderCharts();
-                    });
+                    } catch (err) {
+                        this.error = 'Failed to load usage data: ' + err.message;
+                    } finally {
+                        this.loading = false;
+                    }
                 },
                 renderCharts() {
                     if (!this.daily || this.daily.length === 0) return;
@@ -205,9 +225,7 @@
                     const ctx = canvas.getContext('2d');
                     if (this.requestsChart) this.requestsChart.destroy();
 
-                    const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                    const textColor = isDark ? '#9ca3af' : '#6b7280';
-                    const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(17, 24, 39, 0.06)';
+                    const { isDark, textColor, gridColor } = chartTheme();
                     const directBg = isDark ? 'rgba(59, 130, 246, 0.55)' : 'rgba(29, 78, 216, 0.72)';
                     const cacheBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
 
@@ -246,9 +264,7 @@
                     const ctx = canvas.getContext('2d');
                     if (this.usageChart) this.usageChart.destroy();
 
-                    const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                    const textColor = isDark ? '#9ca3af' : '#6b7280';
-                    const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(17, 24, 39, 0.06)';
+                    const { isDark, textColor, gridColor } = chartTheme();
                     const promptBg = isDark ? 'rgba(139, 92, 246, 0.55)' : 'rgba(109, 40, 217, 0.68)';
                     const compBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
 
@@ -284,10 +300,6 @@
                 hitRate() {
                     if (!this.summary.total_requests) return '0%';
                     return ((this.summary.cache_hits / this.summary.total_requests) * 100).toFixed(1) + '%';
-                },
-                formatNumber(n) {
-                    if (n === null || n === undefined) return '0';
-                    return n.toLocaleString();
                 }
             };
         }

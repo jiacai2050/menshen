@@ -5,28 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Audit Logs | menshen</title>
     <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/app.js"></script>
     <script defer src="/assets/alpine.min.js"></script>
 </head>
 <body x-data="logsPage()" @keyup.escape.window="closeDetail()">
     <!-- Shared Single-Line Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
-            <a href="/" class="brand">
-                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
-                    <line x1="12" y1="7" x2="12" y2="17"/>
-                    <line x1="9" y1="12" x2="9.01" y2="12"/>
-                    <line x1="15" y1="12" x2="15.01" y2="12"/>
-                </svg>
-                <span>门神 menshen</span>
-            </a>
-            <nav class="nav-links" aria-label="Primary">
-                <a href="/" class="nav-link">Overview</a>
-                <a href="/sessions" class="nav-link">Sessions</a>
-                <a href="/logs" class="nav-link active">Audit Logs</a>
-                <a href="/routes" class="nav-link">Route Tester</a>
-                <a href="/config" class="nav-link">Config</a>
-            </nav>
+            {{NAV}}
         </div>
 
         <div class="topbar-right">
@@ -41,6 +27,10 @@
     </header>
 
     <main class="console-main" style="max-width: 1480px;">
+        <template x-if="error">
+            <div class="large-banner" x-text="error"></div>
+        </template>
+
         <!-- LIST VIEW -->
         <div x-show="!activeLogId">
             <!-- Filter Toolbar -->
@@ -72,8 +62,9 @@
             <!-- Summary Row -->
             <div class="logs-summary">
                 <div>
-                    Showing <strong style="color: var(--ink-primary);" x-text="filteredLogs().length"></strong> of <strong style="color: var(--ink-primary);" x-text="logs.length"></strong> records
+                    Showing <strong style="color: var(--ink-primary);" x-text="filtered.length"></strong> of <strong style="color: var(--ink-primary);" x-text="logs.length"></strong> records
                     <span x-show="searchQuery || statusFilter !== 'all'">(filtered)</span>
+                    <span x-show="logs.length >= 1000" style="color: var(--ink-muted);">· limited to the most recent 1000</span>
                 </div>
                 <div>Click any row to inspect the full exchange</div>
             </div>
@@ -101,14 +92,14 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <template x-if="filteredLogs().length === 0 && !loading">
+                            <template x-if="filtered.length === 0 && !loading">
                                 <tr>
                                     <td colspan="6" style="text-align: center; color: var(--ink-muted); padding: 2.5rem;">
                                         No matching audit logs found
                                     </td>
                                 </tr>
                             </template>
-                            <template x-for="log in filteredLogs()" :key="log.id">
+                            <template x-for="log in filtered" :key="log.id">
                                 <tr class="clickable" @click="showDetail(log.id)">
                                     <td class="tabular-nums" style="padding-right: 0.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                         <a :href="getPermalink(log.id)" @click.prevent.stop="showDetail(log.id)" class="step-log-link" style="color: var(--ink-primary);" x-text="formatDate(log.created_at)"></a>
@@ -182,18 +173,18 @@
                 <!-- Tabs & Actions Bar -->
                 <div class="dialog-actions-bar">
                     <div class="segmented" role="tablist">
-                        <button type="button" role="tab" :class="activeBodyTab === 'request' ? 'active' : ''" @click="activeBodyTab = 'request'">
+                        <button type="button" role="tab" :aria-selected="activeBodyTab === 'request'" :class="activeBodyTab === 'request' ? 'active' : ''" @click="activeBodyTab = 'request'">
                             Request (<span x-text="formatBytes(selectedLog?.request_body?.length || 0)"></span>)
                         </button>
-                        <button type="button" role="tab" :class="activeBodyTab === 'response' ? 'active' : ''" @click="activeBodyTab = 'response'">
+                        <button type="button" role="tab" :aria-selected="activeBodyTab === 'response'" :class="activeBodyTab === 'response' ? 'active' : ''" @click="activeBodyTab = 'response'">
                             Response (<span x-text="formatBytes(selectedLog?.response_body?.length || 0)"></span>)
                         </button>
                     </div>
 
                     <div class="stage-actions">
                         <div class="segmented" role="tablist">
-                            <button type="button" role="tab" :class="viewMode === 'messages' ? 'active' : ''" @click="viewMode = 'messages'">Messages</button>
-                            <button type="button" role="tab" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">Raw JSON</button>
+                            <button type="button" role="tab" :aria-selected="viewMode === 'messages'" :class="viewMode === 'messages' ? 'active' : ''" @click="viewMode = 'messages'">Messages</button>
+                            <button type="button" role="tab" :aria-selected="viewMode === 'raw'" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">Raw JSON</button>
                         </div>
                         <button type="button" class="btn" @click="copyCurrentContent()">
                             <span x-text="copiedTarget === 'content' ? 'Copied' : 'Copy'"></span>
@@ -355,10 +346,7 @@
         </div>
     </main>
 
-    <footer class="console-footer">
-        <span>门神 menshen {{VERSION}}</span>
-        <span>Built with Go and SQLite</span>
-    </footer>
+    {{FOOTER}}
 
     <script>
         const SAFE_PREVIEW_LIMIT = 256 * 1024; // 256 KB safe threshold
@@ -367,7 +355,9 @@
             return {
                 days: 14,
                 logs: [],
+                filtered: [],
                 loading: false,
+                error: '',
                 searchQuery: '',
                 statusFilter: 'all',
                 activeLogId: '',
@@ -380,6 +370,8 @@
                 showReasoning: true,
                 copiedTarget: null,
                 visibleReqMessages: 30,
+                _rawCacheKey: '',
+                _rawCacheVal: '',
 
                 // Parsed representations
                 parsedRequest: { messages: [], paramsList: [], prompt: null, rawText: '' },
@@ -406,6 +398,9 @@
                     } else {
                         this.fetchLogs();
                     }
+
+                    this.$watch('searchQuery', () => this.applyFilters());
+                    this.$watch('statusFilter', () => this.applyFilters());
 
                     // Handle Browser Back / Forward buttons
                     window.addEventListener('popstate', (e) => {
@@ -439,20 +434,21 @@
 
                 fetchLogs() {
                     this.loading = true;
-                    fetch('/__report/logs?days=' + this.days)
-                        .then(res => res.json())
+                    fetchJSON('/__report/logs?days=' + this.days)
                         .then(data => {
                             this.logs = data || [];
+                            this.error = '';
+                            this.applyFilters();
                         })
                         .catch(err => {
-                            console.error('Fetch logs error:', err);
+                            this.error = 'Failed to load audit logs: ' + err.message;
                         })
                         .finally(() => {
                             this.loading = false;
                         });
                 },
 
-                filteredLogs() {
+                applyFilters() {
                     let list = this.logs;
                     
                     // Filter by Status
@@ -478,13 +474,14 @@
                         });
                     }
 
-                    return list;
+                    this.filtered = list;
                 },
 
                 showDetail(id, pushState = true) {
                     this.activeLogId = id;
                     this.selectedLog = null;
                     this.detailLoading = true;
+                    this.error = '';
                     this.forceFullRender = false;
                     this.copiedTarget = null;
                     this.viewMode = 'messages';
@@ -510,7 +507,9 @@
                             window.scrollTo({ top: 0 });
                         })
                         .catch(err => {
-                            alert('Failed to load log detail (' + id + '): ' + err);
+                            if (this.activeLogId === id) {
+                                this.error = 'Failed to load log detail (' + id + '): ' + err.message;
+                            }
                         })
                         .finally(() => {
                             if (this.activeLogId === id) {
@@ -797,21 +796,26 @@
 
                 renderCurrentRawBody() {
                     const raw = this.getCurrentRawBody();
-                    if (!raw) return '(empty body)';
+                    const key = this.activeBodyTab + '|' + (this.selectedLog?.id || '') + '|' + this.forceFullRender + '|' + raw.length;
+                    if (key === this._rawCacheKey) return this._rawCacheVal;
 
-                    if (this.currentBodyIsLarge() && !this.forceFullRender) {
-                        return raw.slice(0, SAFE_PREVIEW_LIMIT) + '\n\n... [Truncated: showing first ' + this.formatBytes(SAFE_PREVIEW_LIMIT) + ' of ' + this.formatBytes(raw.length) + '. Use "Download JSON" or "Copy Content" to retrieve full payload]';
-                    }
-
-                    if (raw.length <= SAFE_PREVIEW_LIMIT) {
+                    let out;
+                    if (!raw) {
+                        out = '(empty body)';
+                    } else if (this.currentBodyIsLarge() && !this.forceFullRender) {
+                        out = raw.slice(0, SAFE_PREVIEW_LIMIT) + '\n\n... [Truncated: showing first ' + formatBytes(SAFE_PREVIEW_LIMIT) + ' of ' + formatBytes(raw.length) + '. Use "Download JSON" or "Copy" to retrieve full payload]';
+                    } else if (raw.length <= SAFE_PREVIEW_LIMIT) {
                         try {
-                            const parsed = JSON.parse(raw);
-                            return JSON.stringify(parsed, null, 2);
+                            out = JSON.stringify(JSON.parse(raw), null, 2);
                         } catch (e) {
-                            return raw;
+                            out = raw;
                         }
+                    } else {
+                        out = raw;
                     }
-                    return raw;
+                    this._rawCacheKey = key;
+                    this._rawCacheVal = out;
+                    return out;
                 },
 
                 // Copy either current message text or full body
@@ -833,34 +837,25 @@
                     }
 
                     if (!text) return;
-                    navigator.clipboard.writeText(text).then(() => {
+                    copyToClipboard(text).then(() => {
                         this.copiedTarget = 'content';
                         setTimeout(() => { this.copiedTarget = null; }, 2000);
-                    });
+                    }).catch(() => { this.error = 'Clipboard copy failed'; });
                 },
 
                 copyText(text, targetName) {
                     if (!text) return;
-                    navigator.clipboard.writeText(text).then(() => {
+                    copyToClipboard(text).then(() => {
                         this.copiedTarget = targetName;
                         setTimeout(() => { this.copiedTarget = null; }, 2000);
-                    });
+                    }).catch(() => { this.error = 'Clipboard copy failed'; });
                 },
 
                 // Download exact raw JSON file
                 downloadCurrentBody() {
                     const text = this.getCurrentRawBody();
                     if (!text || !this.selectedLog) return;
-                    const filename = `${this.activeBodyTab}_${this.selectedLog.id}.json`;
-                    const blob = new Blob([text], { type: 'application/json;charset=utf-8;' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = filename;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
+                    downloadFile(`${this.activeBodyTab}_${this.selectedLog.id}.json`, text, 'application/json;charset=utf-8;');
                 },
 
                 formatStatus(code) {
@@ -876,41 +871,9 @@
                     return 'status-pill status-err';
                 },
 
-                formatBytes(bytes) {
-                    if (!bytes || bytes === 0) return '0 B';
-                    const k = 1024;
-                    const sizes = ['B', 'KB', 'MB', 'GB'];
-                    const i = Math.floor(Math.log(bytes) / Math.log(k));
-                    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-                },
-
-                formatNumber(n) {
-                    if (n === null || n === undefined) return '0';
-                    return n.toLocaleString();
-                },
-
-                formatDuration(ms) {
-                    if (ms === null || ms === undefined) return '-';
-                    if (ms < 1000) return ms + 'ms';
-                    return (ms / 1000).toFixed(2) + 's';
-                },
-
-                formatDate(s) {
-                    if (!s) return '-';
-                    const d = new Date(s);
-                    const pad = n => String(n).padStart(2, '0');
-                    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-                },
-
                 getReqMsgCount(log) {
                     if (log.messages_count !== undefined && log.messages_count !== null) return log.messages_count;
                     return 0;
-                },
-
-                getRespMsgCount(log) {
-                    if (log.status_code >= 400) return 0;
-                    if (log.response_messages !== undefined && log.response_messages !== null) return log.response_messages;
-                    return 1;
                 },
 
                 formatPreview(text) {

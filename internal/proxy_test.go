@@ -853,8 +853,9 @@ func TestServeWebPages(t *testing.T) {
 		{"/overview", http.StatusOK, "Requests Trend"},
 		{"/logs", http.StatusOK, "Audit Logs"},
 		{"/logs/req-123456", http.StatusOK, "Audit Logs"},
-		{"/assets/pico.min.css", http.StatusOK, "Pico CSS"},
+		{"/assets/app.js", http.StatusOK, "copyToClipboard"},
 		{"/assets/app.css", http.StatusOK, "--bg-canvas"},
+		{"/assets/pico.min.css", http.StatusNotFound, ""},
 	}
 
 	for _, tt := range tests {
@@ -2054,6 +2055,12 @@ func TestDashboardRouteTesterPageAndReport(t *testing.T) {
 		if !strings.Contains(body, "v1.2.3") || strings.Contains(body, "{{VERSION}}") {
 			t.Fatalf("GET %s: version not rendered in footer", p)
 		}
+		if strings.Contains(body, "{{NAV}}") || strings.Contains(body, "{{FOOTER}}") || strings.Contains(body, "{{ACTIVE:") {
+			t.Fatalf("GET %s: shared nav/footer partials not injected", p)
+		}
+		if n := strings.Count(body, "nav-link active"); n != 1 {
+			t.Fatalf("GET %s: active nav links = %d, want 1", p, n)
+		}
 	}
 
 	pageRec := httptest.NewRecorder()
@@ -2233,6 +2240,29 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 	for _, secret := range []string{"sk-primary-secret-1234", "sk-backup-secret-5678"} {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("verbose log leaked secret %q", secret)
+		}
+	}
+}
+
+func TestGetDaysClamp(t *testing.T) {
+	g := &Gateway{}
+	tests := []struct {
+		query string
+		want  int
+	}{
+		{"", 14},
+		{"days=7", 7},
+		{"days=365", 365},
+		{"days=366", 14},
+		{"days=999999", 14},
+		{"days=0", 14},
+		{"days=-3", 14},
+		{"days=abc", 14},
+	}
+	for _, tt := range tests {
+		r := httptest.NewRequest(http.MethodGet, "/__report/summary?"+tt.query, nil)
+		if got := g.getDays(r); got != tt.want {
+			t.Errorf("getDays(%q) = %d, want %d", tt.query, got, tt.want)
 		}
 	}
 }
