@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -85,15 +86,12 @@ func run(configPath string) error {
 	}
 
 	log.Printf("menshen API started on %s", cfg.Listen)
-	log.Printf("menshen Web UI started on %s", cfg.Web.Listen)
+	log.Printf("menshen Dashboard started on %s", cfg.DashboardListen)
 	for _, provider := range sortedProviders(cfg.Providers) {
-		log.Printf("  provider[%s]: %s (weight=%d, capabilities=%v)", provider.Name, provider.BaseURL, provider.Weight, provider.Capabilities)
-		if provider.Model != "" {
-			log.Printf("  provider[%s] model override: %s", provider.Name, provider.Model)
-		}
+		log.Printf("  provider[%s]: %s (capabilities=%v)", provider.Name, provider.BaseURL, provider.Capabilities)
 	}
-	if len(cfg.Providers) > 1 {
-		log.Printf("Weighted load balancing across %d providers", len(cfg.Providers))
+	for _, pattern := range slices.Sorted(maps.Keys(cfg.ModelRoutes)) {
+		log.Printf("  route[%s]: %s", pattern, formatModelTargets(cfg.ModelRoutes[pattern]))
 	}
 
 	apiServer := &http.Server{
@@ -101,7 +99,7 @@ func run(configPath string) error {
 		Handler: http.HandlerFunc(handler.ServeAPIHTTP),
 	}
 	webServer := &http.Server{
-		Addr:    cfg.Web.Listen,
+		Addr:    cfg.DashboardListen,
 		Handler: http.HandlerFunc(handler.ServeWebHTTP),
 	}
 
@@ -145,4 +143,17 @@ func sortedProviders(providers map[string]menshen.ProviderConfig) []menshen.Prov
 		return strings.Compare(a.Name, b.Name)
 	})
 	return sorted
+}
+
+func formatModelTargets(targets []menshen.ModelTarget) string {
+	parts := make([]string, 0, len(targets))
+	for _, t := range targets {
+		desc := t.Provider
+		if t.Model != "" {
+			desc += "->" + t.Model
+		}
+		desc += fmt.Sprintf("(weight=%d)", t.EffectiveWeight())
+		parts = append(parts, desc)
+	}
+	return strings.Join(parts, ", ")
 }

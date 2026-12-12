@@ -23,8 +23,15 @@ func (p *OpenAIProtocol) ApplyHeaders(headers http.Header, provider ProviderConf
 	}
 }
 
-func (p *OpenAIProtocol) PrepareBody(path string, body []byte, provider ProviderConfig, cacheEnabled bool) (RequestMeta, error) {
-	return AnalyzeRequest(path, body, provider, cacheEnabled)
+func (p *OpenAIProtocol) PrepareBody(path string, body []byte, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	return AnalyzeRequest(path, body, modelOverride, cacheEnabled)
+}
+
+func (p *OpenAIProtocol) prepareDecodedBody(path string, body []byte, fields requestFields, fieldsOK bool, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	if !fieldsOK {
+		return RequestMeta{EffectiveBody: body}, nil
+	}
+	return analyzeDecodedRequest(path, body, fields, modelOverride, cacheEnabled, openAIAnalyzeOptions)
 }
 
 func (p *OpenAIProtocol) ExtractUsage(reqID string, body []byte) (*UsageLog, error) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -31,55 +32,72 @@ type analyzeOptions struct {
 	excludeCacheField   func(key string, value any) bool
 }
 
-func analyzeRequestCommon(path string, body []byte, provider ProviderConfig, cacheEnabled bool, opts analyzeOptions) (RequestMeta, error) {
-	meta := RequestMeta{
-		EffectiveBody: body,
+var (
+	openAIAnalyzeOptions = analyzeOptions{
+		injectStreamOptions: true,
+		excludeCacheField:   shouldExcludeCacheField,
 	}
+	anthropicAnalyzeOptions = analyzeOptions{
+		injectStreamOptions: false,
+		excludeCacheField:   shouldExcludeAnthropicCacheField,
+	}
+)
 
+func analyzeRequestCommon(path string, body []byte, modelOverride string, cacheEnabled bool, opts analyzeOptions) (RequestMeta, error) {
 	if len(body) == 0 {
-		return meta, nil
+		return RequestMeta{EffectiveBody: body}, nil
 	}
 
 	fields, ok := decodeJSONObject(body)
 	if !ok {
-		return meta, nil
+		return RequestMeta{EffectiveBody: body}, nil
 	}
 
-	overrides := map[string][]byte(nil)
+	return analyzeDecodedRequest(path, body, fields, modelOverride, cacheEnabled, opts)
+}
+
+func analyzeDecodedRequest(path string, body []byte, fields requestFields, modelOverride string, cacheEnabled bool, opts analyzeOptions) (RequestMeta, error) {
+	meta := RequestMeta{
+		EffectiveBody: body,
+	}
+
+	values := fields.values
+	var overrides map[string][]byte
 	patch := func(key string, value any, raw []byte) {
-		fields.values[key] = value
 		if overrides == nil {
 			overrides = make(map[string][]byte, 2)
+			values = maps.Clone(fields.values)
 		}
+		values[key] = value
 		overrides[key] = raw
 	}
 
-	if provider.Model != "" {
-		if current, ok := fields.values["model"].(string); !ok || current != provider.Model {
-			raw, err := json.Marshal(provider.Model)
+	if modelOverride != "" {
+		if current, ok := values["model"].(string); !ok || current != modelOverride {
+			raw, err := json.Marshal(modelOverride)
 			if err != nil {
-				return meta, fmt.Errorf("marshal provider model: %w", err)
+				return meta, fmt.Errorf("marshal model override: %w", err)
 			}
-			patch("model", provider.Model, raw)
+			patch("model", modelOverride, raw)
 		}
 	}
 
-	if model, ok := fields.values["model"].(string); ok {
+	if model, ok := values["model"].(string); ok {
 		meta.EffectiveModel = model
 	}
 
-	if stream, ok := fields.values["stream"].(bool); ok {
+	if stream, ok := values["stream"].(bool); ok {
 		meta.Stream = stream
 	}
 
 	if meta.Stream && opts.injectStreamOptions {
-		if _, exists := fields.values["stream_options"]; !exists {
+		if _, exists := values["stream_options"]; !exists {
 			patch("stream_options", map[string]any{"include_usage": true}, []byte(`{"include_usage":true}`))
 		}
 	}
 
 	if overrides != nil {
-		effectiveBody, err := buildEffectiveBody(fields, overrides)
+		effectiveBody, err := buildEffectiveBody(values, fields.raw, overrides)
 		if err != nil {
 			return meta, fmt.Errorf("marshal effective request body: %w", err)
 		}
@@ -87,7 +105,7 @@ func analyzeRequestCommon(path string, body []byte, provider ProviderConfig, cac
 	}
 
 	if cacheEnabled {
-		cacheKey, err := buildCacheKeyWithFilter(path, fields.values, opts.excludeCacheField)
+		cacheKey, err := buildCacheKeyWithFilter(path, values, opts.excludeCacheField)
 		if err != nil {
 			return meta, fmt.Errorf("build cache key: %w", err)
 		}
@@ -97,22 +115,16 @@ func analyzeRequestCommon(path string, body []byte, provider ProviderConfig, cac
 	return meta, nil
 }
 
-// AnalyzeRequest inspects a request body and only rewrites it when a provider
-// model override or injected stream options require it.
-func AnalyzeRequest(path string, body []byte, provider ProviderConfig, cacheEnabled bool) (RequestMeta, error) {
-	return analyzeRequestCommon(path, body, provider, cacheEnabled, analyzeOptions{
-		injectStreamOptions: true,
-		excludeCacheField:   shouldExcludeCacheField,
-	})
+// AnalyzeRequest inspects a request body and only rewrites it when a model
+// override or injected stream options require it.
+func AnalyzeRequest(path string, body []byte, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	return analyzeRequestCommon(path, body, modelOverride, cacheEnabled, openAIAnalyzeOptions)
 }
 
 // AnalyzeAnthropicRequest inspects an Anthropic request body, applying model overrides
 // and computing cache keys without injecting stream options.
-func AnalyzeAnthropicRequest(path string, body []byte, provider ProviderConfig, cacheEnabled bool) (RequestMeta, error) {
-	return analyzeRequestCommon(path, body, provider, cacheEnabled, analyzeOptions{
-		injectStreamOptions: false,
-		excludeCacheField:   shouldExcludeAnthropicCacheField,
-	})
+func AnalyzeAnthropicRequest(path string, body []byte, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	return analyzeRequestCommon(path, body, modelOverride, cacheEnabled, anthropicAnalyzeOptions)
 }
 
 // decodeJSONObject decodes the top level of a JSON object in a single pass,
@@ -161,7 +173,7 @@ func decodeJSONObject(body []byte) (requestFields, bool) {
 
 // buildEffectiveBody re-encodes the top-level object with sorted keys, using
 // each field's raw bytes (patched fields use their override).
-func buildEffectiveBody(fields requestFields, overrides map[string][]byte) ([]byte, error) {
+func buildEffectiveBody(values map[string]any, rawFields map[string][]byte, overrides map[string][]byte) ([]byte, error) {
 	buf := bufferPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	defer bufferPool.Put(buf)
@@ -169,7 +181,7 @@ func buildEffectiveBody(fields requestFields, overrides map[string][]byte) ([]by
 	if err := buf.WriteByte('{'); err != nil {
 		return nil, err
 	}
-	for i, key := range sortedKeys(fields.values) {
+	for i, key := range sortedKeys(values) {
 		if i > 0 {
 			if err := buf.WriteByte(','); err != nil {
 				return nil, err
@@ -183,7 +195,7 @@ func buildEffectiveBody(fields requestFields, overrides map[string][]byte) ([]by
 		}
 		raw, ok := overrides[key]
 		if !ok {
-			raw = fields.raw[key]
+			raw = rawFields[key]
 		}
 		if _, err := buf.Write(raw); err != nil {
 			return nil, err

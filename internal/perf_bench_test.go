@@ -12,18 +12,16 @@ var benchBody = []byte(`{"model":"gpt-4o","stream":false,"temperature":0.7,"mess
 var benchSSELine = []byte(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"gpt-4o","choices":[{"index":0,"delta":{"content":"hello world"},"finish_reason":null}]}` + "\n")
 
 func BenchmarkAnalyzeRequestNoOverride(b *testing.B) {
-	provider := ProviderConfig{}
 	for b.Loop() {
-		if _, err := AnalyzeRequest("/chat/completions", benchBody, provider, true); err != nil {
+		if _, err := AnalyzeRequest("/chat/completions", benchBody, "", true); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
 func BenchmarkAnalyzeRequestModelOverride(b *testing.B) {
-	provider := ProviderConfig{Model: "gpt-4.1"}
 	for b.Loop() {
-		if _, err := AnalyzeRequest("/chat/completions", benchBody, provider, true); err != nil {
+		if _, err := AnalyzeRequest("/chat/completions", benchBody, "gpt-4.1", true); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -54,18 +52,16 @@ var benchBigBody = []byte(`{"model":"gpt-4o","stream":false,"temperature":0.7,"m
 	`{"role":"user","content":"final"}]}`)
 
 func BenchmarkAnalyzeBigNoOverride(b *testing.B) {
-	provider := ProviderConfig{}
 	for b.Loop() {
-		if _, err := AnalyzeRequest("/chat/completions", benchBigBody, provider, true); err != nil {
+		if _, err := AnalyzeRequest("/chat/completions", benchBigBody, "", true); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
 func BenchmarkAnalyzeBigModelOverride(b *testing.B) {
-	provider := ProviderConfig{Model: "gpt-4.1"}
 	for b.Loop() {
-		if _, err := AnalyzeRequest("/chat/completions", benchBigBody, provider, true); err != nil {
+		if _, err := AnalyzeRequest("/chat/completions", benchBigBody, "gpt-4.1", true); err != nil {
 			b.Fatal(err)
 		}
 	}

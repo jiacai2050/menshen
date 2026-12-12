@@ -9,7 +9,7 @@ The repository includes micro-benchmarks under [`internal/perf_bench_test.go`](.
 | Benchmark | Description | Key Focus Area |
 | :--- | :--- | :--- |
 | `BenchmarkAnalyzeRequestNoOverride` | Analyzes request payload without model override | Baseline JSON decoding and cache key generation |
-| `BenchmarkAnalyzeRequestModelOverride` | Analyzes request payload with provider model override | Rewriting JSON body by splicing raw fields |
+| `BenchmarkAnalyzeRequestModelOverride` | Analyzes request payload with model override | Rewriting JSON body by splicing raw fields |
 | `BenchmarkExtractUsageNoUsage` | Evaluates SSE chunk payload with no `usage` field | Fast path short-circuiting (`bytes.Contains`) |
 | `BenchmarkSSEExtractorStream` | Simulates a 100-chunk SSE stream passing through the extractor | Line splitting and line buffer reuse (`copy`) |
 | `BenchmarkAnalyzeBigNoOverride` | Analyzes large payload (200 messages) without model override | Scaling with large request sizes |

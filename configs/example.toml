@@ -1,8 +1,6 @@
 listen = ":8080"
+dashboard_listen = "localhost:8081"
 verbose = false
-
-[web]
-listen = ":8081"
 
 [auth]
 enable = false
@@ -15,53 +13,57 @@ password = "your-password-here"  # supports ${ENV}
 # require credentials, configure them in [providers.<name>].api_key / headers.
 token = "sk-your-proxy-token"  # supports ${ENV}
 
-# Providers are keyed by name: [providers.<name>]. The name is used in logs
-# and the audit database to identify the provider. Names must match
-# [A-Za-z0-9_-]+ and must be unique (duplicate tables are a TOML error).
+# Providers define upstream connections and credentials, keyed by name: [providers.<name>].
+# The name is used in logs, the audit database, and [model_routes] routing targets.
+# Names must match [A-Za-z0-9_-]+ and must be unique (duplicate tables are a TOML error).
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 api_key = "${OPENAI_API_KEY}"  # supports ${ENV}
-# Optional: override the client's model before forwarding upstream.
-# model = "gpt-4.1"
-# Request distribution weight (set to 0 to disable this provider)
-weight = 1
 # Optional: protocol capabilities supported by this provider (default: ["openai-completions"])
 # Supported: "openai-completions", "anthropic-messages"
 # capabilities = ["openai-completions"]
 # Optional: HTTP/SOCKS5 proxy for this provider (empty = use HTTP_PROXY/HTTPS_PROXY env vars)
 # proxy = "http://127.0.0.1:7890"  # supports ${ENV}
+# Optional: request timeout in seconds (default: 300, 0 = no timeout)
+# timeout = 300
 # Optional: custom headers (useful for Cloudflare AI Gateway BYOK)
 # headers = { "cf-aig-authorization" = "Bearer ${CLOUDFLARE_API_KEY}" }  # values support ${ENV}
 
-# Add more [providers.<name>] tables for weighted load balancing and failover.
-# Failover tries heavier providers first (ties broken by name).
 # [providers.deepseek]
 # base_url = "https://api.deepseek.com"
 # api_key = "${DEEPSEEK_API_KEY}"
-# weight = 2
 
 # Native Anthropic Claude provider
 # [providers.claude]
 # base_url = "https://api.anthropic.com/v1"
 # api_key = "${ANTHROPIC_API_KEY}"
 # capabilities = ["anthropic-messages"]
-# weight = 1
 
-[upstream]
-# Upstream request timeout in seconds (default: 300)
-# timeout = 300
-# Max idle connections per upstream host (default: 8)
-# max_idle_conns_per_host = 8
+# [providers.openrouter]
+# base_url = "https://openrouter.ai/api/v1"
+# api_key = "${OPENROUTER_API_KEY}"
+# capabilities = ["openai-completions", "anthropic-messages"]
 
-[failover]
-# Automatically retry with next provider on network errors, HTTP 5xx, or 429 (default: true)
-# enable = true
+# Model routing & mapping rules (optional when only 1 provider is configured;
+# required when multiple providers are configured).
+# Keys match client model names (exact match > specific "*" glob > "*").
+# Each target supports: provider (required), model (optional rewrite supporting $0 for full
+# model name and $1, $2, ... for "*" captures), and weight (default: 1; 0 = failover standby).
+# [model_routes]
+# "coding" = [
+#   { provider = "deepseek",   model = "deepseek-chat" },
+#   { provider = "openrouter", model = "deepseek/deepseek-chat", weight = 0 },
+# ]
+# "gpt-*" = [
+#   { provider = "openai",     weight = 8 },
+#   { provider = "openrouter", model = "openai/gpt-$1", weight = 2 },
+# ]
+# "claude-*haiku*" = [{ provider = "claude", model = "claude-haiku-4-5" }]
+# "*"              = [{ provider = "openai" }, { provider = "claude" }]
 
 [storage]
-retention_days = 90
-
-[storage.sqlite]
 path = "./data/menshen.db"  # supports ${ENV}
+retention_days = 90
 
 [cache]
 enable = true
@@ -69,9 +71,3 @@ enable = true
 max_body_bytes = 5242880
 # Cache TTL in seconds (0 = never expire)
 # max_age = 0
-
-[logging]
-# Persist full request body in DB (disable to save disk / for privacy)
-# log_request_body = true
-# Persist full response body in DB (also required for cache hits to return body)
-# log_response_body = true

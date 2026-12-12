@@ -5,3 +5,5 @@ configs/config.toml
 *.db-wal
 *.db-shm
 review.md
+docs/html/
+_site/

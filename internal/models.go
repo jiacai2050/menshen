@@ -10,14 +10,12 @@ type RequestLog struct {
 	Provider    string
 	CacheKey    string
 	RequestBody []byte
-	SessionBody []byte // in-memory only fallback for session indexing when LogRequestBody=false
 }
 
 type ResponseLog struct {
 	RequestID         string
 	StatusCode        int
 	ResponseBody      []byte
-	SessionBody       []byte // in-memory only fallback for session indexing when LogResponseBody=false
 	DurationMS        int64
 	FromCache         bool
 	CacheHitRequestID string

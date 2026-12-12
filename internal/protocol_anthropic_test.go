@@ -27,7 +27,7 @@ func TestAnthropicProtocolPrepareBodyAndHeaders(t *testing.T) {
 
 	body := []byte(`{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hello"}]}`)
 	proto.ApplyHeaders(headers, provider)
-	meta, err := proto.PrepareBody("/messages", body, provider, true)
+	meta, err := proto.PrepareBody("/messages", body, "", true)
 	if err != nil {
 		t.Fatalf("PrepareBody failed: %v", err)
 	}
@@ -54,13 +54,8 @@ func TestAnthropicProtocolPrepareBodyAndHeaders(t *testing.T) {
 	}
 
 	// 3. Model override & stream does NOT inject stream_options
-	providerWithModel := ProviderConfig{
-		Name:   "claude",
-		APIKey: "sk-ant-test-key",
-		Model:  "claude-3-opus-20240229",
-	}
 	streamBody := []byte(`{"model":"claude-3-5-sonnet-20241022","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
-	metaStream, err := proto.PrepareBody("/messages", streamBody, providerWithModel, true)
+	metaStream, err := proto.PrepareBody("/messages", streamBody, "claude-3-opus-20240229", true)
 	if err != nil {
 		t.Fatalf("PrepareRequest stream failed: %v", err)
 	}
@@ -274,7 +269,7 @@ func TestAnthropicProxyEndToEnd(t *testing.T) {
 	defer server.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "anthropic_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage failed: %v", err)
 	}
@@ -286,14 +281,13 @@ func TestAnthropicProxyEndToEnd(t *testing.T) {
 				Name:         "claude",
 				BaseURL:      server.URL,
 				APIKey:       "sk-ant-secret",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
 		Cache: CacheConfig{
 			Enable: true,
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -365,7 +359,7 @@ func TestCapabilityRoutingAndFailover(t *testing.T) {
 	defer serverClaude.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "cap_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage failed: %v", err)
 	}
@@ -376,17 +370,21 @@ func TestCapabilityRoutingAndFailover(t *testing.T) {
 			"openai": {
 				Name:         "openai",
 				BaseURL:      serverOpenAI.URL,
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions},
 			},
 			"claude": {
 				Name:         "claude",
 				BaseURL:      serverClaude.URL,
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "openai"},
+				{Provider: "claude"},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -455,7 +453,7 @@ func TestAnthropicStreamingProxyEndToEnd(t *testing.T) {
 	defer server.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "anthropic_stream_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage failed: %v", err)
 	}
@@ -467,14 +465,13 @@ func TestAnthropicStreamingProxyEndToEnd(t *testing.T) {
 				Name:         "claude",
 				BaseURL:      server.URL,
 				APIKey:       "sk-ant-secret",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
 		Cache: CacheConfig{
 			Enable: true,
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -543,7 +540,7 @@ func TestExplicitProviderCacheHitWithoutCapability(t *testing.T) {
 	defer serverOpenAI.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "cache_invariance_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage failed: %v", err)
 	}
@@ -555,21 +552,25 @@ func TestExplicitProviderCacheHitWithoutCapability(t *testing.T) {
 				Name:         "claude",
 				BaseURL:      serverClaude.URL,
 				APIKey:       "sk-ant-test",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 			"openai": {
 				Name:         "openai",
 				BaseURL:      serverOpenAI.URL,
 				APIKey:       "sk-oai-test",
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions},
+			},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "claude"},
+				{Provider: "openai"},
 			},
 		},
 		Cache: CacheConfig{
 			Enable: true,
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -648,7 +649,6 @@ func TestAnthropicPassthroughHeaderInjection(t *testing.T) {
 				Name:         "claude",
 				BaseURL:      server.URL,
 				APIKey:       "sk-ant-test-key",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
@@ -727,7 +727,7 @@ func TestMultiProviderModelOverrideSelection(t *testing.T) {
 	defer serverOpenAI.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "model_override_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage failed: %v", err)
 	}
@@ -738,19 +738,21 @@ func TestMultiProviderModelOverrideSelection(t *testing.T) {
 			"heavy-openai": {
 				Name:         "heavy-openai",
 				BaseURL:      serverOpenAI.URL,
-				Model:        "gpt-4o-overridden",
-				Weight:       1000, // Very heavy weight, would always be picked by global resolveProvider
 				Capabilities: []string{CapOpenAICompletions},
 			},
 			"claude": {
 				Name:         "claude",
 				BaseURL:      serverClaude.URL,
-				Model:        "claude-3-5-sonnet-overridden",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "heavy-openai", Model: "gpt-4o-overridden", Weight: Weight(1000)},
+				{Provider: "claude", Model: "claude-3-5-sonnet-overridden", Weight: Weight(1)},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -798,7 +800,6 @@ func TestDualCapabilityPassthroughAuth(t *testing.T) {
 				Name:         "openrouter",
 				BaseURL:      server.URL,
 				APIKey:       "sk-or-secret",
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions, CapAnthropicMessages},
 			},
 		},
@@ -865,7 +866,6 @@ func TestTransparentPassthroughWhenNoAPIKey(t *testing.T) {
 				Name:         "direct",
 				BaseURL:      server.URL,
 				APIKey:       "",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},

@@ -1,6 +1,7 @@
 package menshen
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -10,29 +11,25 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 )
 
+const (
+	defaultProviderTimeoutSec  = 300
+	defaultMaxIdleConnsPerHost = 8
+)
+
 type Config struct {
-	Listen    string                    `toml:"listen"`
-	Verbose   bool                      `toml:"verbose"`
-	Auth      AuthConfig                `toml:"auth"`
-	Web       WebConfig                 `toml:"web"`
-	Providers map[string]ProviderConfig `toml:"providers"`
-	Upstream  UpstreamConfig            `toml:"upstream"`
-	Failover  FailoverConfig            `toml:"failover"`
-	Storage   StorageConfig             `toml:"storage"`
-	Cache     CacheConfig               `toml:"cache"`
-	Logging   LoggingConfig             `toml:"logging"`
-}
-
-type WebConfig struct {
-	Listen string `toml:"listen"`
-}
-
-type FailoverConfig struct {
-	Enable bool `toml:"enable"`
+	Listen          string                    `toml:"listen"`
+	DashboardListen string                    `toml:"dashboard_listen"`
+	Verbose         bool                      `toml:"verbose"`
+	Auth            AuthConfig                `toml:"auth"`
+	Providers       map[string]ProviderConfig `toml:"providers"`
+	ModelRoutes     map[string][]ModelTarget  `toml:"model_routes"`
+	Storage         StorageConfig             `toml:"storage"`
+	Cache           CacheConfig               `toml:"cache"`
 }
 
 type AuthConfig struct {
@@ -51,10 +48,20 @@ type ProviderConfig struct {
 	BaseURL      string            `toml:"base_url"`
 	APIKey       string            `toml:"api_key"`
 	Headers      map[string]string `toml:"headers"`
-	Model        string            `toml:"model"`
-	Weight       int               `toml:"weight"`
 	Proxy        string            `toml:"proxy"`
+	Timeout      *int              `toml:"timeout"`
 	Capabilities []string          `toml:"capabilities"`
+}
+
+func Timeout(seconds int) *int {
+	return &seconds
+}
+
+func (p ProviderConfig) EffectiveTimeout() time.Duration {
+	if p.Timeout == nil {
+		return defaultProviderTimeoutSec * time.Second
+	}
+	return time.Duration(*p.Timeout) * time.Second
 }
 
 func (p ProviderConfig) HasCapability(capName string) bool {
@@ -64,29 +71,15 @@ func (p ProviderConfig) HasCapability(capName string) bool {
 	return slices.Contains(p.Capabilities, capName)
 }
 
-type UpstreamConfig struct {
-	Timeout             int `toml:"timeout"`
-	MaxIdleConnsPerHost int `toml:"max_idle_conns_per_host"`
-}
-
-type SQLiteConfig struct {
-	Path string `toml:"path"`
-}
-
 type StorageConfig struct {
-	RetentionDays int          `toml:"retention_days"`
-	SQLite        SQLiteConfig `toml:"sqlite"`
+	Path          string `toml:"path"`
+	RetentionDays int    `toml:"retention_days"`
 }
 
 type CacheConfig struct {
 	Enable       bool  `toml:"enable"`
 	MaxBodyBytes int64 `toml:"max_body_bytes"`
 	MaxAge       int64 `toml:"max_age"`
-}
-
-type LoggingConfig struct {
-	LogRequestBody  bool `toml:"log_request_body"`
-	LogResponseBody bool `toml:"log_response_body"`
 }
 
 type CLIOptions struct {
@@ -117,30 +110,15 @@ func ParseCLI(args []string, output io.Writer) (CLIOptions, error) {
 
 func LoadConfig(path string) (Config, error) {
 	cfg := Config{
-		Listen: ":8080",
-		Web: WebConfig{
-			Listen: ":8081",
-		},
-		Upstream: UpstreamConfig{
-			Timeout:             300,
-			MaxIdleConnsPerHost: 8,
-		},
-		Failover: FailoverConfig{
-			Enable: true,
-		},
+		Listen:          ":8080",
+		DashboardListen: "localhost:8081",
 		Storage: StorageConfig{
-			SQLite: SQLiteConfig{
-				Path: "./data/menshen.db",
-			},
+			Path:          "./data/menshen.db",
 			RetentionDays: 90,
 		},
 		Cache: CacheConfig{
 			Enable:       true,
 			MaxBodyBytes: 5 << 20,
-		},
-		Logging: LoggingConfig{
-			LogRequestBody:  true,
-			LogResponseBody: true,
 		},
 	}
 
@@ -149,15 +127,17 @@ func LoadConfig(path string) (Config, error) {
 		return cfg, fmt.Errorf("read config %s: %w", path, err)
 	}
 
-	if err := toml.Unmarshal(content, &cfg); err != nil {
+	dec := toml.NewDecoder(bytes.NewReader(content))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("parse config %s: %w", path, err)
 	}
 
 	if strings.TrimSpace(cfg.Listen) == "" {
 		return cfg, fmt.Errorf("config.listen is required")
 	}
-	if strings.TrimSpace(cfg.Web.Listen) == "" {
-		return cfg, fmt.Errorf("config.web.listen is required")
+	if strings.TrimSpace(cfg.DashboardListen) == "" {
+		return cfg, fmt.Errorf("config.dashboard_listen is required")
 	}
 
 	if cfg.Auth.Enable {
@@ -175,15 +155,10 @@ func LoadConfig(path string) (Config, error) {
 		}
 	}
 
-	if cfg.Upstream.Timeout < 0 {
-		return cfg, fmt.Errorf("config.upstream.timeout must not be negative")
-	}
-
 	if len(cfg.Providers) == 0 {
 		return cfg, fmt.Errorf("config.providers must contain at least one provider")
 	}
 
-	hasPositiveWeight := false
 	for name, provider := range cfg.Providers {
 		if !providerNamePattern.MatchString(name) {
 			return cfg, fmt.Errorf("config.providers.%s: name must match %s", name, providerNamePattern)
@@ -218,11 +193,8 @@ func LoadConfig(path string) (Config, error) {
 			provider.Proxy = proxyParsed.String()
 		}
 
-		if provider.Weight < 0 {
-			return cfg, fmt.Errorf("config.providers.%s.weight must not be negative", name)
-		}
-		if provider.Weight > 0 {
-			hasPositiveWeight = true
+		if provider.Timeout != nil && *provider.Timeout < 0 {
+			return cfg, fmt.Errorf("config.providers.%s.timeout must not be negative", name)
 		}
 
 		if len(provider.Capabilities) == 0 {
@@ -238,15 +210,27 @@ func LoadConfig(path string) (Config, error) {
 		cfg.Providers[name] = provider
 	}
 
-	if !hasPositiveWeight {
-		return cfg, fmt.Errorf("config.providers must contain at least one provider with positive weight")
+	normalizedRoutes, _, err := compileModelRouter(cfg.Providers, cfg.ModelRoutes)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.ModelRoutes = normalizedRoutes
+
+	if cfg.Storage.RetentionDays < 0 {
+		return cfg, fmt.Errorf("config.storage.retention_days must not be negative")
+	}
+	if cfg.Cache.MaxBodyBytes < 0 {
+		return cfg, fmt.Errorf("config.cache.max_body_bytes must not be negative")
+	}
+	if cfg.Cache.MaxAge < 0 {
+		return cfg, fmt.Errorf("config.cache.max_age must not be negative")
 	}
 
-	expandedSQLitePath := strings.TrimSpace(os.ExpandEnv(cfg.Storage.SQLite.Path))
-	if expandedSQLitePath == "" {
-		return cfg, fmt.Errorf("config.storage.sqlite.path is required")
+	expandedStoragePath := strings.TrimSpace(os.ExpandEnv(cfg.Storage.Path))
+	if expandedStoragePath == "" {
+		return cfg, fmt.Errorf("config.storage.path is required")
 	}
-	cfg.Storage.SQLite.Path = expandedSQLitePath
+	cfg.Storage.Path = expandedStoragePath
 
 	return cfg, nil
 }

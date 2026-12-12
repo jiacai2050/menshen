@@ -77,11 +77,11 @@ func TestBuildCacheKeyExplicit(t *testing.T) {
 
 func TestAnalyzeRequest(t *testing.T) {
 	tests := []struct {
-		name     string
-		path     string
-		body     []byte
-		provider ProviderConfig
-		expected RequestMeta
+		name          string
+		path          string
+		body          []byte
+		modelOverride string
+		expected      RequestMeta
 	}{
 		{
 			name: "empty body",
@@ -91,19 +91,19 @@ func TestAnalyzeRequest(t *testing.T) {
 			},
 		},
 		{
-			name:     "non-json passthrough",
-			path:     "/v1/chat/completions",
-			body:     []byte("not json"),
-			provider: ProviderConfig{Model: "gpt-4.1"},
+			name:          "non-json passthrough",
+			path:          "/v1/chat/completions",
+			body:          []byte("not json"),
+			modelOverride: "gpt-4.1",
 			expected: RequestMeta{
 				EffectiveBody: []byte("not json"),
 			},
 		},
 		{
-			name:     "provider model override builds cache key",
-			path:     "/v1/chat/completions",
-			body:     []byte(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`),
-			provider: ProviderConfig{Model: "gpt-4.1"},
+			name:          "model override builds cache key",
+			path:          "/v1/chat/completions",
+			body:          []byte(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`),
+			modelOverride: "gpt-4.1",
 			expected: RequestMeta{
 				EffectiveBody:  []byte(`{"messages":[{"content":"hi","role":"user"}],"model":"gpt-4.1"}`),
 				EffectiveModel: "gpt-4.1",
@@ -133,7 +133,7 @@ func TestAnalyzeRequest(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			meta, err := AnalyzeRequest(tt.path, tt.body, tt.provider, true)
+			meta, err := AnalyzeRequest(tt.path, tt.body, tt.modelOverride, true)
 			if err != nil {
 				t.Fatalf("AnalyzeRequest() error = %v", err)
 			}

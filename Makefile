@@ -30,7 +30,13 @@ vet:
 run:
 	go run main.go -config configs/config.toml
 
+docs:
+	mdbook build docs
+
+docs-serve:
+	mdbook serve docs --open
+
 
 check: fmt-check vet test
 
-.PHONY: build test fmt fmt-check vet check run
+.PHONY: build test fmt fmt-check vet check run docs docs-serve

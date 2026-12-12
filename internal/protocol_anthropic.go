@@ -27,8 +27,15 @@ func (p *AnthropicProtocol) ApplyHeaders(headers http.Header, provider ProviderC
 	}
 }
 
-func (p *AnthropicProtocol) PrepareBody(path string, body []byte, provider ProviderConfig, cacheEnabled bool) (RequestMeta, error) {
-	return AnalyzeAnthropicRequest(path, body, provider, cacheEnabled)
+func (p *AnthropicProtocol) PrepareBody(path string, body []byte, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	return AnalyzeAnthropicRequest(path, body, modelOverride, cacheEnabled)
+}
+
+func (p *AnthropicProtocol) prepareDecodedBody(path string, body []byte, fields requestFields, fieldsOK bool, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	if !fieldsOK {
+		return RequestMeta{EffectiveBody: body}, nil
+	}
+	return analyzeDecodedRequest(path, body, fields, modelOverride, cacheEnabled, anthropicAnalyzeOptions)
 }
 
 func (p *AnthropicProtocol) ExtractUsage(reqID string, body []byte) (*UsageLog, error) {

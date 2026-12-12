@@ -13,7 +13,7 @@ func openTestSessionStorage(t *testing.T) (*Storage, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")
 	st, err := OpenStorage(StorageConfig{
-		SQLite: SQLiteConfig{Path: dbPath},
+		Path: dbPath,
 	})
 	if err != nil {
 		t.Fatalf("open storage: %v", err)
@@ -121,7 +121,7 @@ func TestSessions_MultiDayAcrossRestartAndStrippedReasoning(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatalf("close storage: %v", err)
 	}
-	st2, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	st2, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("reopen storage: %v", err)
 	}
@@ -379,7 +379,7 @@ func TestSessions_ResponsesAPIPreviousResponseIDAndBackfill(t *testing.T) {
 	}
 
 	// Reopening runs backfillSessionTurns automatically.
-	st2, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	st2, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestSessionsWebEndpoints(t *testing.T) {
 
 	gw, err := NewGateway(Config{
 		Providers: map[string]ProviderConfig{
-			"openai": {Name: "openai", BaseURL: "https://api.openai.com/v1", Weight: 1},
+			"openai": {Name: "openai", BaseURL: "https://api.openai.com/v1"},
 		},
 	}, st)
 	if err != nil {
@@ -529,7 +529,7 @@ func TestSessions_Tier1bErrDoesNotMergeHealthyTurn1(t *testing.T) {
 	}
 }
 
-func TestSessions_BodyLoggingDisabledStillGroupsAndCTESpansWindow(t *testing.T) {
+func TestSessions_CTESpansWindow(t *testing.T) {
 	st, _ := openTestSessionStorage(t)
 	dayOld := time.Now().Add(-20 * 24 * time.Hour) // outside 14-day window
 	dayNew := time.Now().Add(-1 * time.Hour)       // inside 14-day window
@@ -537,8 +537,7 @@ func TestSessions_BodyLoggingDisabledStillGroupsAndCTESpansWindow(t *testing.T) 
 	u1 := map[string]any{"role": "user", "content": "plan database migration carefully"}
 	a1 := "Here is step 1 of the database migration plan."
 
-	// Save with RequestBody/ResponseBody nil (LogRequestBody=false, LogResponseBody=false),
-	// passing bodies only via in-memory SessionBody.
+	// Save turns spanning outside and inside the 14-day window.
 	if err := st.saveExchangeSync(
 		RequestLog{
 			ID:          "req-nb000000001",
@@ -546,13 +545,13 @@ func TestSessions_BodyLoggingDisabledStillGroupsAndCTESpansWindow(t *testing.T) 
 			Path:        "/chat/completions",
 			Model:       "gpt-4o",
 			Provider:    "openai",
-			SessionBody: makeOpenAIReqBody(t, []map[string]any{sys, u1}),
+			RequestBody: makeOpenAIReqBody(t, []map[string]any{sys, u1}),
 		},
 		ResponseLog{
-			RequestID:   "req-nb000000001",
-			StatusCode:  200,
-			DurationMS:  150,
-			SessionBody: makeOpenAIRespBody(t, a1, "", nil),
+			RequestID:    "req-nb000000001",
+			StatusCode:   200,
+			DurationMS:   150,
+			ResponseBody: makeOpenAIRespBody(t, a1, "", nil),
 		},
 		nil,
 	); err != nil {
@@ -566,7 +565,7 @@ func TestSessions_BodyLoggingDisabledStillGroupsAndCTESpansWindow(t *testing.T) 
 			Path:      "/chat/completions",
 			Model:     "gpt-4o",
 			Provider:  "openai",
-			SessionBody: makeOpenAIReqBody(t, []map[string]any{
+			RequestBody: makeOpenAIReqBody(t, []map[string]any{
 				sys,
 				u1,
 				{"role": "assistant", "content": a1},
@@ -574,10 +573,10 @@ func TestSessions_BodyLoggingDisabledStillGroupsAndCTESpansWindow(t *testing.T) 
 			}),
 		},
 		ResponseLog{
-			RequestID:   "req-nb000000002",
-			StatusCode:  200,
-			DurationMS:  180,
-			SessionBody: makeOpenAIRespBody(t, "Executing step 2.", "", nil),
+			RequestID:    "req-nb000000002",
+			StatusCode:   200,
+			DurationMS:   180,
+			ResponseBody: makeOpenAIRespBody(t, "Executing step 2.", "", nil),
 		},
 		nil,
 	); err != nil {

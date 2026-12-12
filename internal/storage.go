@@ -29,7 +29,7 @@ type exchangeTask struct {
 }
 
 func OpenStorage(cfg StorageConfig) (*Storage, error) {
-	path := cfg.SQLite.Path
+	path := cfg.Path
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("create sqlite directory: %w", err)
 	}
@@ -267,22 +267,14 @@ func (s *Storage) saveExchangeSync(request RequestLog, response ResponseLog, usa
 		}
 	}
 
-	// 4. Session index turn (use in-memory SessionBody fallback when body logging is disabled)
-	sessionReqBody := request.RequestBody
-	if len(sessionReqBody) == 0 {
-		sessionReqBody = request.SessionBody
-	}
-	sessionRespBody := response.ResponseBody
-	if len(sessionRespBody) == 0 {
-		sessionRespBody = response.SessionBody
-	}
+	// 4. Session index turn
 	turnMeta := extractSessionTurnMeta(
 		request.ID,
 		request.CreatedAt.UnixMilli(),
 		request.Path,
 		response.StatusCode,
-		sessionReqBody,
-		sessionRespBody,
+		request.RequestBody,
+		response.ResponseBody,
 	)
 	if _, err := insertSessionTurnTx(tx, turnMeta); err != nil {
 		return fmt.Errorf("index session turn: %w", err)

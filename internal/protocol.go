@@ -19,7 +19,7 @@ type Protocol interface {
 
 	// PrepareBody inspects the request body, rewrites model/options if needed,
 	// and computes the canonical CacheKey.
-	PrepareBody(path string, body []byte, p ProviderConfig, cacheEnabled bool) (RequestMeta, error)
+	PrepareBody(path string, body []byte, modelOverride string, cacheEnabled bool) (RequestMeta, error)
 
 	// ExtractUsage extracts token metrics from a non-streaming JSON response.
 	ExtractUsage(reqID string, body []byte) (*UsageLog, error)
@@ -52,4 +52,21 @@ var defaultProtocolRoutes = map[string]Protocol{
 
 func findProtocol(path string) Protocol {
 	return defaultProtocolRoutes[path]
+}
+
+type decodedBodyPreparer interface {
+	prepareDecodedBody(path string, body []byte, fields requestFields, fieldsOK bool, modelOverride string, cacheEnabled bool) (RequestMeta, error)
+}
+
+func prepareProtocolBody(proto Protocol, path string, body []byte, fields requestFields, fieldsOK bool, modelOverride string, cacheEnabled bool) (RequestMeta, error) {
+	if preparer, ok := proto.(decodedBodyPreparer); ok {
+		return preparer.prepareDecodedBody(path, body, fields, fieldsOK, modelOverride, cacheEnabled)
+	}
+	if proto != nil {
+		return proto.PrepareBody(path, body, modelOverride, cacheEnabled)
+	}
+	if !fieldsOK {
+		return RequestMeta{EffectiveBody: body}, nil
+	}
+	return analyzeDecodedRequest(path, body, fields, modelOverride, cacheEnabled, openAIAnalyzeOptions)
 }

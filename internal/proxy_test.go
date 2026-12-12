@@ -18,68 +18,108 @@ import (
 	"time"
 )
 
-func TestPickProviderSkipsZeroWeightProviders(t *testing.T) {
+func TestPickPassthroughProviderSkipsUnreferencedProviders(t *testing.T) {
 	gateway, err := NewGateway(Config{
 		Providers: map[string]ProviderConfig{
-			"disabled": {Name: "disabled", BaseURL: "https://disabled.example", Weight: 0},
-			"active":   {Name: "active", BaseURL: "https://active.example", Weight: 2},
+			"disabled": {Name: "disabled", BaseURL: "https://disabled.example"},
+			"active":   {Name: "active", BaseURL: "https://active.example"},
 		},
-		Upstream: UpstreamConfig{Timeout: 1},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {{Provider: "active", Weight: Weight(2)}},
+		},
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewGateway() error = %v", err)
 	}
 
-	provider := gateway.pickProvider()
+	provider := gateway.router.pickPassthroughProvider("/v1/models")
 	if provider.BaseURL != "https://active.example" {
-		t.Fatalf("pickProvider() = %q, want active provider", provider.BaseURL)
+		t.Fatalf("pickPassthroughProvider() = %q, want active provider", provider.BaseURL)
 	}
 }
 
-func TestNewGatewayPrecomputesActiveProviders(t *testing.T) {
-	gateway, err := NewGateway(Config{
-		Providers: map[string]ProviderConfig{
-			"disabled": {Name: "disabled", BaseURL: "https://disabled.example", Weight: 0},
-			"a":        {Name: "a", BaseURL: "https://active-a.example", Weight: 2},
-			"b":        {Name: "b", BaseURL: "https://active-b.example", Weight: 3},
+func TestPickPassthroughProviderMatchesPathCapability(t *testing.T) {
+	providers := map[string]ProviderConfig{
+		"openai": {Name: "openai", BaseURL: "https://openai.example", Capabilities: []string{CapOpenAICompletions}},
+		"claude": {Name: "claude", BaseURL: "https://claude.example", Capabilities: []string{CapAnthropicMessages}},
+	}
+
+	tests := []struct {
+		name   string
+		models map[string][]ModelTarget
+	}{
+		{
+			name: "catch-all mixes both capabilities",
+			models: map[string][]ModelTarget{
+				"*": {{Provider: "openai"}, {Provider: "claude"}},
+			},
 		},
-		Upstream: UpstreamConfig{Timeout: 1},
-	}, nil)
-	if err != nil {
-		t.Fatalf("NewGateway() error = %v", err)
+		{
+			name: "catch-all lacks anthropic provider",
+			models: map[string][]ModelTarget{
+				"claude-*": {{Provider: "claude"}},
+				"*":        {{Provider: "openai"}},
+			},
+		},
+		{
+			name: "no catch-all rule",
+			models: map[string][]ModelTarget{
+				"claude-*": {{Provider: "claude"}},
+				"gpt-*":    {{Provider: "openai"}},
+			},
+		},
 	}
 
-	if got := len(gateway.activeProviders); got != 2 {
-		t.Fatalf("len(activeProviders) = %d, want 2", got)
-	}
-	if got := gateway.activeTotalWeight; got != 5 {
-		t.Fatalf("activeTotalWeight = %d, want 5", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, router, err := compileModelRouter(providers, tt.models)
+			if err != nil {
+				t.Fatalf("compileModelRouter() error = %v", err)
+			}
+			for range 50 {
+				if got := router.pickPassthroughProvider("/v1/messages/count_tokens").Name; got != "claude" {
+					t.Fatalf("count_tokens routed to %q, want claude", got)
+				}
+				if got := router.pickPassthroughProvider("/v1/models").Name; got != "openai" {
+					t.Fatalf("/v1/models routed to %q, want openai", got)
+				}
+			}
+		})
 	}
 }
 
-func TestPickProviderForCapabilityWeightDistribution(t *testing.T) {
+func TestModelRouterWeightDistributionByCapability(t *testing.T) {
 	gateway, err := NewGateway(Config{
 		Providers: map[string]ProviderConfig{
 			"heavy": {
 				Name:         "heavy",
 				BaseURL:      "https://heavy.example",
-				Weight:       3,
 				Capabilities: []string{CapOpenAICompletions},
 			},
 			"light": {
 				Name:         "light",
 				BaseURL:      "https://light.example",
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions},
 			},
 			"other": {
 				Name:         "other",
 				BaseURL:      "https://other.example",
-				Weight:       10,
 				Capabilities: []string{CapAnthropicMessages},
 			},
+			"standby": {
+				Name:         "standby",
+				BaseURL:      "https://standby.example",
+				Capabilities: []string{CapOpenAICompletions},
+			},
 		},
-		Upstream: UpstreamConfig{Timeout: 1},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "heavy", Weight: Weight(3)},
+				{Provider: "light", Weight: Weight(1)},
+				{Provider: "other", Weight: Weight(10)},
+				{Provider: "standby", Weight: Weight(0)},
+			},
+		},
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewGateway() error = %v", err)
@@ -87,16 +127,19 @@ func TestPickProviderForCapabilityWeightDistribution(t *testing.T) {
 
 	counts := make(map[string]int)
 	const iterations = 2000
-	for i := 0; i < iterations; i++ {
-		p, err := gateway.pickProviderForCapability(CapOpenAICompletions)
+	for range iterations {
+		candidates, _, err := gateway.router.resolveCandidates(CapOpenAICompletions, "gpt-4o")
 		if err != nil {
-			t.Fatalf("pickProviderForCapability failed: %v", err)
+			t.Fatalf("resolveCandidates failed: %v", err)
 		}
-		counts[p.Name]++
+		counts[candidates[0].provider.Name]++
 	}
 
 	if counts["other"] != 0 {
 		t.Errorf("provider 'other' was picked %d times, want 0", counts["other"])
+	}
+	if counts["standby"] != 0 {
+		t.Errorf("zero-weight standby provider 'standby' was picked as primary %d times, want 0", counts["standby"])
 	}
 	// heavy should be ~75% (1500), light should be ~25% (500). Allow safe margin [1200, 1800].
 	if counts["heavy"] < 1200 || counts["heavy"] > 1800 {
@@ -107,31 +150,38 @@ func TestPickProviderForCapabilityWeightDistribution(t *testing.T) {
 	}
 }
 
-func TestBuildActiveProvidersOrdersForFailover(t *testing.T) {
+func TestCompileModelRouterOrdersTargetsForFailover(t *testing.T) {
 	providers := map[string]ProviderConfig{
-		"light":    {Name: "light", BaseURL: "https://light.example", Weight: 1},
-		"heavy-b":  {Name: "heavy-b", BaseURL: "https://heavy-b.example", Weight: 3},
-		"heavy-a":  {Name: "heavy-a", BaseURL: "https://heavy-a.example", Weight: 3},
-		"disabled": {Name: "disabled", BaseURL: "https://disabled.example", Weight: 0},
+		"light":     {Name: "light", BaseURL: "https://light.example"},
+		"heavy-b":   {Name: "heavy-b", BaseURL: "https://heavy-b.example"},
+		"heavy-a":   {Name: "heavy-a", BaseURL: "https://heavy-a.example"},
+		"standby-b": {Name: "standby-b", BaseURL: "https://standby-b.example"},
+		"standby-a": {Name: "standby-a", BaseURL: "https://standby-a.example"},
+		"unused":    {Name: "unused", BaseURL: "https://unused.example"},
+	}
+	models := map[string][]ModelTarget{
+		"*": {
+			{Provider: "light", Weight: Weight(1)},
+			{Provider: "heavy-b", Weight: Weight(3)},
+			{Provider: "heavy-a", Weight: Weight(3)},
+			{Provider: "standby-b", Weight: Weight(0)},
+			{Provider: "standby-a", Weight: Weight(0)},
+		},
 	}
 
-	active, total := buildActiveProviders(providers)
-	if total != 7 {
-		t.Fatalf("totalWeight = %d, want 7", total)
+	_, router, err := compileModelRouter(providers, models)
+	if err != nil {
+		t.Fatalf("compileModelRouter() error = %v", err)
 	}
 
-	var names []string
-	for _, provider := range active {
-		names = append(names, provider.Name)
+	route := router.wildcards[0]
+	var targetNames []string
+	for _, ct := range route.targets {
+		targetNames = append(targetNames, ct.provider.Name)
 	}
-	want := []string{"heavy-a", "heavy-b", "light"}
-	if len(names) != len(want) {
-		t.Fatalf("activeProviders names = %v, want %v", names, want)
-	}
-	for i := range want {
-		if names[i] != want[i] {
-			t.Fatalf("activeProviders names = %v, want %v", names, want)
-		}
+	wantOrder := []string{"heavy-a", "heavy-b", "light", "standby-a", "standby-b"}
+	if strings.Join(targetNames, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("targets = %v, want %v", targetNames, wantOrder)
 	}
 }
 
@@ -159,7 +209,7 @@ func TestForwardUpstreamUsesSelectedProvider(t *testing.T) {
 	}
 	gateway := &Gateway{
 		clients: map[string]*http.Client{
-			"": server.Client(),
+			"upstream": server.Client(),
 		},
 		bases: map[string]*url.URL{server.URL: base},
 	}
@@ -190,7 +240,7 @@ func TestServeAPIHTTPFailoverAllNetworkErrorsReturns502(t *testing.T) {
 	serverDead2.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -198,11 +248,16 @@ func TestServeAPIHTTPFailoverAllNetworkErrorsReturns502(t *testing.T) {
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"dead1": {Name: "dead1", BaseURL: deadURL1, Weight: 1},
-			"dead2": {Name: "dead2", BaseURL: deadURL2, Weight: 1},
+			"dead1": {Name: "dead1", BaseURL: deadURL1},
+			"dead2": {Name: "dead2", BaseURL: deadURL2},
 		},
-		Failover: FailoverConfig{Enable: true},
-		Storage:  StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "dead1"},
+				{Provider: "dead2"},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -227,7 +282,7 @@ func TestServeAPIHTTPSingleProviderNetworkErrorKeepsUpstreamCause(t *testing.T) 
 	serverDead.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -235,9 +290,9 @@ func TestServeAPIHTTPSingleProviderNetworkErrorKeepsUpstreamCause(t *testing.T) 
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"dead": {Name: "dead", BaseURL: deadURL, Weight: 1},
+			"dead": {Name: "dead", BaseURL: deadURL},
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -296,7 +351,7 @@ func TestServeAPIHTTPFailoverKeepsMetadataOfReturnedResponse(t *testing.T) {
 	serverDead.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -304,12 +359,18 @@ func TestServeAPIHTTPFailoverKeepsMetadataOfReturnedResponse(t *testing.T) {
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"primary":   {Name: "primary", BaseURL: deadURL, Weight: 1000},
-			"secondary": {Name: "secondary", BaseURL: server500.URL, Weight: 50},
-			"tertiary":  {Name: "tertiary", BaseURL: deadURL, Weight: 1},
+			"primary":   {Name: "primary", BaseURL: deadURL},
+			"secondary": {Name: "secondary", BaseURL: server500.URL},
+			"tertiary":  {Name: "tertiary", BaseURL: deadURL},
 		},
-		Failover: FailoverConfig{Enable: true},
-		Storage:  StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "primary"},
+				{Provider: "secondary", Weight: Weight(0)},
+				{Provider: "tertiary", Weight: Weight(0)},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -323,7 +384,7 @@ func TestServeAPIHTTPFailoverKeepsMetadataOfReturnedResponse(t *testing.T) {
 
 	gateway.ServeAPIHTTP(rec, req)
 
-	// Since primary (weight 1000) was picked first, failover tries secondary (500), then tertiary (network error).
+	// Since primary (weight 1) was picked first, failover tries weight-0 standbys secondary (500), then tertiary (network error).
 	// The returned response should be secondary's 500.
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status code = %d, want 500", rec.Code)
@@ -354,7 +415,7 @@ func TestServeAPIHTTPFailover500FollowedByNetworkErrorDoesNotPanic(t *testing.T)
 	serverDead.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -362,11 +423,16 @@ func TestServeAPIHTTPFailover500FollowedByNetworkErrorDoesNotPanic(t *testing.T)
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"primary": {Name: "primary", BaseURL: server500.URL, Weight: 5},
-			"dead":    {Name: "dead", BaseURL: deadURL, Weight: 5},
+			"primary": {Name: "primary", BaseURL: server500.URL},
+			"dead":    {Name: "dead", BaseURL: deadURL},
 		},
-		Failover: FailoverConfig{Enable: true},
-		Storage:  StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "primary", Weight: Weight(5)},
+				{Provider: "dead", Weight: Weight(5)},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -390,7 +456,7 @@ func TestServeAPIHTTPFailover500FollowedByNetworkErrorDoesNotPanic(t *testing.T)
 
 func TestProviderUsageReports(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "report_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -452,9 +518,9 @@ func TestProviderUsageReports(t *testing.T) {
 	// Test Gateway HTTP endpoint /__report/providers
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"openai": {Name: "openai", BaseURL: "https://api.openai.com", Weight: 1},
+			"openai": {Name: "openai", BaseURL: "https://api.openai.com"},
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 	gateway, err := NewGateway(cfg, storage)
 	if err != nil {
@@ -481,8 +547,11 @@ func TestProviderUsageReports(t *testing.T) {
 func TestResolveProvider(t *testing.T) {
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"primary":  {Name: "primary", BaseURL: "https://primary.example", Weight: 10},
-			"disabled": {Name: "disabled", BaseURL: "https://disabled.example", Weight: 0},
+			"primary":  {Name: "primary", BaseURL: "https://primary.example"},
+			"disabled": {Name: "disabled", BaseURL: "https://disabled.example"},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {{Provider: "primary"}},
 		},
 	}
 	gateway, err := NewGateway(cfg, nil)
@@ -504,7 +573,7 @@ func TestResolveProvider(t *testing.T) {
 		t.Fatalf("resolveProvider() = (%+v, %q, %v, %v), want primary, explicit=true, path=/chat/completions", p, path, explicit, err)
 	}
 
-	// 3. Explicit zero-weight provider via /provider/ prefix
+	// 3. Explicit unrouted provider via /provider/ prefix
 	req = httptest.NewRequest(http.MethodPost, "/provider/disabled/chat/completions", nil)
 	p, path, explicit, err = gateway.resolveProvider(req.URL.Path)
 	if err != nil || !explicit || p.Name != "disabled" || path != "/chat/completions" {
@@ -571,7 +640,7 @@ func TestServeAPIHTTPWithProviderPathPrefix(t *testing.T) {
 	defer serverB.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -579,11 +648,16 @@ func TestServeAPIHTTPWithProviderPathPrefix(t *testing.T) {
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"provA": {Name: "provA", BaseURL: serverA.URL, Weight: 100},
-			"provB": {Name: "provB", BaseURL: serverB.URL, Weight: 1},
+			"provA": {Name: "provA", BaseURL: serverA.URL},
+			"provB": {Name: "provB", BaseURL: serverB.URL},
 		},
-		Failover: FailoverConfig{Enable: true},
-		Storage:  StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "provA", Weight: Weight(100)},
+				{Provider: "provB", Weight: Weight(1)},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 	gateway, err := NewGateway(cfg, storage)
 	if err != nil {
@@ -637,7 +711,7 @@ func TestServeAPIHTTPWithProviderPathPrefix(t *testing.T) {
 	}))
 	defer serverErr.Close()
 
-	cfg.Providers["provErr"] = ProviderConfig{Name: "provErr", BaseURL: serverErr.URL, Weight: 1}
+	cfg.Providers["provErr"] = ProviderConfig{Name: "provErr", BaseURL: serverErr.URL}
 	gatewayWithErr, err := NewGateway(cfg, storage)
 	if err != nil {
 		t.Fatalf("NewGateway() error = %v", err)
@@ -667,7 +741,7 @@ func TestProxyPassthroughWithProviderPathPrefix(t *testing.T) {
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"upstream": {Name: "upstream", BaseURL: server.URL, Weight: 1},
+			"upstream": {Name: "upstream", BaseURL: server.URL},
 		},
 	}
 	gateway, err := NewGateway(cfg, nil)
@@ -702,7 +776,7 @@ func TestProxyStreamClientCanceledLogs499(t *testing.T) {
 	defer server.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -710,9 +784,9 @@ func TestProxyStreamClientCanceledLogs499(t *testing.T) {
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"upstream": {Name: "upstream", BaseURL: server.URL, Weight: 1},
+			"upstream": {Name: "upstream", BaseURL: server.URL},
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 	gateway, err := NewGateway(cfg, storage)
 	if err != nil {
@@ -762,7 +836,7 @@ func (c *cancelingResponseWriter) Flush() {
 func TestServeWebPages(t *testing.T) {
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"primary": {Name: "primary", BaseURL: "https://primary.example", Weight: 10},
+			"primary": {Name: "primary", BaseURL: "https://primary.example"},
 		},
 	}
 	gateway, err := NewGateway(cfg, nil)
@@ -803,7 +877,7 @@ func TestServeWebPages(t *testing.T) {
 func TestRequestLogsMessagesCount(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test_msg_counts.db")
 	storage, err := OpenStorage(StorageConfig{
-		SQLite: SQLiteConfig{Path: dbPath},
+		Path: dbPath,
 	})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
@@ -959,7 +1033,7 @@ func TestRequestLogsMessagesCount(t *testing.T) {
 func TestStorageDailyUsage(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test_daily_usage.db")
 	storage, err := OpenStorage(StorageConfig{
-		SQLite: SQLiteConfig{Path: dbPath},
+		Path: dbPath,
 	})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
@@ -1053,7 +1127,7 @@ func TestServeAPIHTTPFailoverShortCircuitsOnClientContextCanceled(t *testing.T) 
 	defer serverSecondary.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -1061,11 +1135,16 @@ func TestServeAPIHTTPFailoverShortCircuitsOnClientContextCanceled(t *testing.T) 
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"primary":   {Name: "primary", BaseURL: serverPrimary.URL, Weight: 1000},
-			"secondary": {Name: "secondary", BaseURL: serverSecondary.URL, Weight: 1},
+			"primary":   {Name: "primary", BaseURL: serverPrimary.URL},
+			"secondary": {Name: "secondary", BaseURL: serverSecondary.URL},
 		},
-		Failover: FailoverConfig{Enable: true},
-		Storage:  StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "primary"},
+				{Provider: "secondary", Weight: Weight(0)},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -1116,7 +1195,7 @@ func TestV1ChatCompletionsAuditingAndRouting(t *testing.T) {
 	defer serverClaude.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "v1_chat_audit_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage() error = %v", err)
 	}
@@ -1127,17 +1206,21 @@ func TestV1ChatCompletionsAuditingAndRouting(t *testing.T) {
 			"openai": {
 				Name:         "openai",
 				BaseURL:      serverOpenAI.URL,
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions},
 			},
 			"claude": {
 				Name:         "claude",
 				BaseURL:      serverClaude.URL,
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		ModelRoutes: map[string][]ModelTarget{
+			"*": {
+				{Provider: "openai"},
+				{Provider: "claude"},
+			},
+		},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -1215,7 +1298,6 @@ func TestGatewayAuthTokenNotLeakedUpstream(t *testing.T) {
 				Name:    "unauthenticated",
 				BaseURL: server.URL,
 				APIKey:  "", // Provider has no API key configured
-				Weight:  1,
 			},
 		},
 	}
@@ -1268,7 +1350,6 @@ func TestTransparentOpenAIProxyWhenNoAPIKey(t *testing.T) {
 				Name:         "direct-openai",
 				BaseURL:      server.URL,
 				APIKey:       "", // BYOK: client supplies their own key
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions},
 			},
 		},
@@ -1314,7 +1395,6 @@ func TestGatewayAuthWithAnthropicApiKeyHeader(t *testing.T) {
 				Name:         "claude",
 				BaseURL:      server.URL,
 				APIKey:       "sk-ant-real-upstream-key",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
@@ -1372,7 +1452,6 @@ func TestGatewayAuthAnthropicTokenNotLeakedWhenNoAPIKey(t *testing.T) {
 				Name:         "claude-empty",
 				BaseURL:      server.URL,
 				APIKey:       "", // No key configured
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
@@ -1414,7 +1493,6 @@ func TestTransparentAnthropicProxyWhenNoAPIKey(t *testing.T) {
 				Name:         "claude-byok",
 				BaseURL:      server.URL,
 				APIKey:       "",
-				Weight:       1,
 				Capabilities: []string{CapAnthropicMessages},
 			},
 		},
@@ -1443,97 +1521,89 @@ func TestTransparentAnthropicProxyWhenNoAPIKey(t *testing.T) {
 }
 
 func TestStreamingProxyDoesNotCacheWhenExceedingMaxBodyBytes(t *testing.T) {
-	for _, logResp := range []bool{false, true} {
-		t.Run(fmt.Sprintf("LogResponseBody_%v", logResp), func(t *testing.T) {
-			var upstreamHits int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				atomic.AddInt32(&upstreamHits, 1)
-				w.Header().Set("Content-Type", "text/event-stream")
-				w.WriteHeader(http.StatusOK)
-				flusher, _ := w.(http.Flusher)
+	var upstreamHits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&upstreamHits, 1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
 
-				chunks := []string{
-					"data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",
-					"data: {\"choices\":[{\"delta\":{\"content\":\" world!\"}}]}\n\n",
-					"data: [DONE]\n\n",
-				}
-				for _, c := range chunks {
-					_, _ = io.WriteString(w, c)
-					if flusher != nil {
-						flusher.Flush()
-					}
-				}
-			}))
-			defer server.Close()
-
-			dbPath := filepath.Join(t.TempDir(), "stream_limit_test.db")
-			storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
-			if err != nil {
-				t.Fatalf("OpenStorage failed: %v", err)
+		chunks := []string{
+			"data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n",
+			"data: {\"choices\":[{\"delta\":{\"content\":\" world!\"}}]}\n\n",
+			"data: [DONE]\n\n",
+		}
+		for _, c := range chunks {
+			_, _ = io.WriteString(w, c)
+			if flusher != nil {
+				flusher.Flush()
 			}
-			defer storage.Close()
+		}
+	}))
+	defer server.Close()
 
-			// MaxBodyBytes = 30 is smaller than the full stream (~100 bytes)
-			cfg := Config{
-				Logging: LoggingConfig{
-					LogResponseBody: logResp,
-				},
-				Providers: map[string]ProviderConfig{
-					"openai": {
-						Name:         "openai",
-						BaseURL:      server.URL,
-						Weight:       1,
-						Capabilities: []string{CapOpenAICompletions},
-					},
-				},
-				Cache: CacheConfig{
-					Enable:       true,
-					MaxBodyBytes: 30,
-				},
-				Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
-			}
+	dbPath := filepath.Join(t.TempDir(), "stream_limit_test.db")
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStorage failed: %v", err)
+	}
+	defer storage.Close()
 
-			gateway, err := NewGateway(cfg, storage)
-			if err != nil {
-				t.Fatalf("NewGateway failed: %v", err)
-			}
+	// MaxBodyBytes = 30 is smaller than the full stream (~100 bytes)
+	cfg := Config{
+		Providers: map[string]ProviderConfig{
+			"openai": {
+				Name:         "openai",
+				BaseURL:      server.URL,
+				Capabilities: []string{CapOpenAICompletions},
+			},
+		},
+		Cache: CacheConfig{
+			Enable:       true,
+			MaxBodyBytes: 30,
+		},
+		Storage: StorageConfig{Path: dbPath},
+	}
 
-			body := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	gateway, err := NewGateway(cfg, storage)
+	if err != nil {
+		t.Fatalf("NewGateway failed: %v", err)
+	}
 
-			// 1. First streaming request
-			req1 := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(body))
-			rec1 := httptest.NewRecorder()
-			gateway.ServeAPIHTTP(rec1, req1)
+	body := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 
-			if rec1.Code != http.StatusOK {
-				t.Fatalf("req1 failed: %d", rec1.Code)
-			}
-			if !strings.Contains(rec1.Body.String(), "world!") {
-				t.Errorf("client must receive full forwarded stream, got: %s", rec1.Body.String())
-			}
+	// 1. First streaming request
+	req1 := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(body))
+	rec1 := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec1, req1)
 
-			// Wait for worker goroutine to process exchange
-			waitForRequestLogs(t, storage, 1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("req1 failed: %d", rec1.Code)
+	}
+	if !strings.Contains(rec1.Body.String(), "world!") {
+		t.Errorf("client must receive full forwarded stream, got: %s", rec1.Body.String())
+	}
 
-			// 2. Second request should NOT hit cache because response exceeded MaxBodyBytes
-			req2 := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(body))
-			rec2 := httptest.NewRecorder()
-			gateway.ServeAPIHTTP(rec2, req2)
+	// Wait for worker goroutine to process exchange
+	waitForRequestLogs(t, storage, 1)
 
-			if rec2.Code != http.StatusOK {
-				t.Fatalf("req2 failed: %d", rec2.Code)
-			}
-			if rec2.Header().Get("X-Cache") == "HIT" {
-				t.Error("expected cache miss when stream response exceeds MaxBodyBytes, but got X-Cache: HIT")
-			}
-			if atomic.LoadInt32(&upstreamHits) != 2 {
-				t.Errorf("upstreamHits = %d, want 2 (stream must not be cached)", upstreamHits)
-			}
-		})
+	// 2. Second request should NOT hit cache because response exceeded MaxBodyBytes
+	req2 := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(body))
+	rec2 := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("req2 failed: %d", rec2.Code)
+	}
+	if rec2.Header().Get("X-Cache") == "HIT" {
+		t.Error("expected cache miss when stream response exceeds MaxBodyBytes, but got X-Cache: HIT")
+	}
+	if atomic.LoadInt32(&upstreamHits) != 2 {
+		t.Errorf("upstreamHits = %d, want 2 (stream must not be cached)", upstreamHits)
 	}
 }
 
-func TestIncompleteStreamNotCachedWithDefaultLogging(t *testing.T) {
+func TestIncompleteStreamNotCached(t *testing.T) {
 	var upstreamHits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&upstreamHits, 1)
@@ -1555,29 +1625,24 @@ func TestIncompleteStreamNotCachedWithDefaultLogging(t *testing.T) {
 	defer server.Close()
 
 	dbPath := filepath.Join(t.TempDir(), "incomplete_stream_test.db")
-	storage, err := OpenStorage(StorageConfig{SQLite: SQLiteConfig{Path: dbPath}})
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
 	if err != nil {
 		t.Fatalf("OpenStorage failed: %v", err)
 	}
 	defer storage.Close()
 
-	// Default logging has LogResponseBody = true
 	cfg := Config{
-		Logging: LoggingConfig{
-			LogResponseBody: true,
-		},
 		Providers: map[string]ProviderConfig{
 			"openai": {
 				Name:         "openai",
 				BaseURL:      server.URL,
-				Weight:       1,
 				Capabilities: []string{CapOpenAICompletions},
 			},
 		},
 		Cache: CacheConfig{
 			Enable: true,
 		},
-		Storage: StorageConfig{SQLite: SQLiteConfig{Path: dbPath}},
+		Storage: StorageConfig{Path: dbPath},
 	}
 
 	gateway, err := NewGateway(cfg, storage)
@@ -1599,7 +1664,7 @@ func TestIncompleteStreamNotCachedWithDefaultLogging(t *testing.T) {
 	// Wait for worker goroutine to process exchange
 	waitForRequestLogs(t, storage, 1)
 
-	// 2. Second request: even with LogResponseBody=true, incomplete stream must NOT hit cache!
+	// 2. Second request: incomplete stream must NOT hit cache!
 	req2 := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
@@ -1608,7 +1673,7 @@ func TestIncompleteStreamNotCachedWithDefaultLogging(t *testing.T) {
 		t.Fatalf("req2 failed: %d", rec2.Code)
 	}
 	if rec2.Header().Get("X-Cache") == "HIT" {
-		t.Error("expected cache miss for incomplete stream even when LogResponseBody=true, but got X-Cache: HIT")
+		t.Error("expected cache miss for incomplete stream, but got X-Cache: HIT")
 	}
 	if atomic.LoadInt32(&upstreamHits) != 2 {
 		t.Errorf("upstreamHits = %d, want 2 (incomplete stream must not be cached)", upstreamHits)
@@ -1630,4 +1695,178 @@ func waitForRequestLogs(t testing.TB, storage *Storage, minCount int) []LogEntry
 	}
 	t.Fatalf("timed out waiting for at least %d request log(s)", minCount)
 	return nil
+}
+
+func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.T) {
+	var (
+		deepseekModels   []string
+		openrouterModels []string
+		openaiModels     []string
+		failDeepSeek     atomic.Bool
+	)
+
+	readModel := func(r *http.Request) string {
+		b, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(b, &payload)
+		return payload.Model
+	}
+
+	serverDeepSeek := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m := readModel(r)
+		deepseekModels = append(deepseekModels, m)
+		if failDeepSeek.Load() {
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"from deepseek"}}]}`)
+	}))
+	defer serverDeepSeek.Close()
+
+	serverOpenRouter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m := readModel(r)
+		openrouterModels = append(openrouterModels, m)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"from openrouter"}}]}`)
+	}))
+	defer serverOpenRouter.Close()
+
+	serverOpenAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m := readModel(r)
+		openaiModels = append(openaiModels, m)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"from openai"}}]}`)
+	}))
+	defer serverOpenAI.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "model_routing.db")
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	defer storage.Close()
+
+	cfg := Config{
+		Providers: map[string]ProviderConfig{
+			"deepseek":   {BaseURL: serverDeepSeek.URL},
+			"openrouter": {BaseURL: serverOpenRouter.URL},
+			"openai":     {BaseURL: serverOpenAI.URL},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			// Exact match beats "gpt-*" (and $0 expands to full requested model)
+			"gpt-4o-mini": {
+				{Provider: "openrouter", Model: "openai/$0-special"},
+			},
+			// $1 capture rewrite
+			"gpt-*": {
+				{Provider: "openrouter", Model: "openai/gpt-$1"},
+			},
+			// Multi-wildcard $1/$2 capture rewrite
+			"qwen-*-*": {
+				{Provider: "openrouter", Model: "qwen/${1}:${2}"},
+			},
+			// Multi-wildcard specificity: "claude-*haiku*" (12 literals) beats "claude-*" (7 literals)
+			"claude-*haiku*": {
+				{Provider: "deepseek", Model: "deepseek-chat"},
+			},
+			"claude-*": {
+				{Provider: "deepseek", Model: "deepseek-reasoner"},
+			},
+			// Virtual alias with weight=0 cold-standby failover + per-hop model rewrite
+			"coding": {
+				{Provider: "deepseek", Model: "deepseek-chat"},
+				{Provider: "openrouter", Model: "deepseek/deepseek-chat", Weight: Weight(0)},
+			},
+			"o3": {
+				{Provider: "openai"},
+			},
+		},
+		Cache:   CacheConfig{Enable: false},
+		Storage: StorageConfig{Path: dbPath},
+	}
+
+	gateway, err := NewGateway(cfg, storage)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+
+	send := func(urlPath, model string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, model)
+		req := httptest.NewRequest(http.MethodPost, urlPath, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		gateway.ServeAPIHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Exact match beats wildcard "gpt-*" and expands $0
+	if rec := send("/v1/chat/completions", "gpt-4o-mini"); rec.Code != http.StatusOK {
+		t.Fatalf("exact match status = %d", rec.Code)
+	}
+	// 2. Wildcard "gpt-*" captures "4.1" into $1 -> "openai/gpt-4.1"
+	if rec := send("/v1/chat/completions", "gpt-4.1"); rec.Code != http.StatusOK {
+		t.Fatalf("wildcard capture status = %d", rec.Code)
+	}
+	// 2b. Multi-wildcard "qwen-*-*" captures $1="coder" and $2="32b" -> "qwen/coder:32b"
+	if rec := send("/v1/chat/completions", "qwen-coder-32b"); rec.Code != http.StatusOK {
+		t.Fatalf("multi-wildcard capture status = %d", rec.Code)
+	}
+	wantOR := []string{"openai/gpt-4o-mini-special", "openai/gpt-4.1", "qwen/coder:32b"}
+	if strings.Join(openrouterModels, ",") != strings.Join(wantOR, ",") {
+		t.Fatalf("openrouterModels = %v, want %v", openrouterModels, wantOR)
+	}
+
+	// 3. Specificity: "claude-*haiku*" beats "claude-*"
+	if rec := send("/v1/chat/completions", "claude-haiku-4-5-20251001"); rec.Code != http.StatusOK {
+		t.Fatalf("haiku status = %d", rec.Code)
+	}
+	if rec := send("/v1/chat/completions", "claude-sonnet-4-6"); rec.Code != http.StatusOK {
+		t.Fatalf("sonnet status = %d", rec.Code)
+	}
+	wantDS := []string{"deepseek-chat", "deepseek-reasoner"}
+	if strings.Join(deepseekModels, ",") != strings.Join(wantDS, ",") {
+		t.Fatalf("deepseekModels = %v, want %v", deepseekModels, wantDS)
+	}
+
+	// 4. weight=0 target receives 0 traffic while primary succeeds, then takes over with its own model rewrite on 429
+	openrouterModels = nil
+	deepseekModels = nil
+	if rec := send("/v1/chat/completions", "coding"); rec.Code != http.StatusOK {
+		t.Fatalf("coding primary status = %d", rec.Code)
+	}
+	if len(openrouterModels) != 0 || strings.Join(deepseekModels, ",") != "deepseek-chat" {
+		t.Fatalf("unexpected primary routing: deepseek=%v openrouter=%v", deepseekModels, openrouterModels)
+	}
+
+	failDeepSeek.Store(true)
+	rec := send("/v1/chat/completions", "coding")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "from openrouter") {
+		t.Fatalf("coding standby failover failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Join(openrouterModels, ",") != "deepseek/deepseek-chat" {
+		t.Fatalf("standby failover model rewrite = %v, want [deepseek/deepseek-chat]", openrouterModels)
+	}
+
+	// 5. Explicit /provider/<name> reuses target's model rewrite when defined, and passes through untouched otherwise
+	openrouterModels = nil
+	if rec := send("/provider/openrouter/v1/chat/completions", "coding"); rec.Code != http.StatusOK {
+		t.Fatalf("explicit openrouter coding status = %d", rec.Code)
+	}
+	if strings.Join(openrouterModels, ",") != "deepseek/deepseek-chat" {
+		t.Fatalf("explicit provider rewrite = %v, want [deepseek/deepseek-chat]", openrouterModels)
+	}
+	if rec := send("/provider/openai/v1/chat/completions", "unlisted-custom-model"); rec.Code != http.StatusOK {
+		t.Fatalf("explicit openai unlisted status = %d", rec.Code)
+	}
+	if strings.Join(openaiModels, ",") != "unlisted-custom-model" {
+		t.Fatalf("explicit provider passthrough model = %v, want [unlisted-custom-model]", openaiModels)
+	}
+
+	// 6. Unpinned request for unconfigured model (without "*" catch-all) returns 400 Bad Request
+	recUnknown := send("/v1/chat/completions", "unconfigured-model")
+	if recUnknown.Code != http.StatusBadRequest || !strings.Contains(recUnknown.Body.String(), `no route configured for model "unconfigured-model"`) {
+		t.Fatalf("unconfigured model: code=%d body=%q, want 400", recUnknown.Code, recUnknown.Body.String())
+	}
 }

@@ -5,16 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestLoadConfigProviderWeightUsesIntValue(t *testing.T) {
+func TestLoadConfigSingleProviderSynthesizesDefaultModelRoute(t *testing.T) {
 	cfg := loadTestConfig(t, `
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 api_key = "sk-test"
-weight = 2
 
-[storage.sqlite]
+[storage]
 path = "./test.db"
 `)
 
@@ -22,71 +22,205 @@ path = "./test.db"
 	if !ok {
 		t.Fatalf("Providers = %v, want provider openai", cfg.Providers)
 	}
-	if got := provider.Weight; got != 2 {
-		t.Fatalf("Weight = %d, want 2", got)
-	}
 	if got := provider.Name; got != "openai" {
 		t.Fatalf("Name = %q, want openai", got)
 	}
+
+	targets, ok := cfg.ModelRoutes["*"]
+	if !ok || len(targets) != 1 {
+		t.Fatalf("Models = %v, want synthesized '*' route", cfg.ModelRoutes)
+	}
+	if targets[0].Provider != "openai" || targets[0].EffectiveWeight() != 1 {
+		t.Fatalf("synthesized target = %+v, want {Provider:openai Weight:1}", targets[0])
+	}
 }
 
-func TestLoadConfigDefaultsWebListen(t *testing.T) {
+func TestLoadConfigRequiresModelsWhenMultipleProvidersConfigured(t *testing.T) {
+	_, err := LoadConfig(writeTestConfig(t, `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com"
+
+[storage]
+path = "./test.db"
+`))
+	if err == nil || !strings.Contains(err.Error(), "config.model_routes is required when multiple providers are configured") {
+		t.Fatalf("LoadConfig() error = %v, want models required validation", err)
+	}
+}
+
+func TestLoadConfigModelsInlineAndExpandedSyntax(t *testing.T) {
+	cfg := loadTestConfig(t, `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com"
+
+[providers.openrouter]
+base_url = "https://openrouter.ai/api/v1"
+
+[model_routes]
+"gpt-*" = [
+  { provider = "openai", weight = 8 },
+  { provider = "openrouter", model = "openai/gpt-$1", weight = 2 },
+]
+
+[[model_routes.coding]]
+provider = "deepseek"
+model = "deepseek-chat"
+
+[[model_routes.coding]]
+provider = "openrouter"
+model = "deepseek/deepseek-chat"
+weight = 0
+
+[storage]
+path = "./test.db"
+`)
+
+	gptTargets := cfg.ModelRoutes["gpt-*"]
+	if len(gptTargets) != 2 || gptTargets[0].EffectiveWeight() != 8 || gptTargets[1].Model != "openai/gpt-$1" {
+		t.Fatalf("gpt-* targets = %+v", gptTargets)
+	}
+
+	codingTargets := cfg.ModelRoutes["coding"]
+	if len(codingTargets) != 2 {
+		t.Fatalf("coding targets = %+v, want 2 targets", codingTargets)
+	}
+	if codingTargets[0].EffectiveWeight() != 1 {
+		t.Fatalf("codingTargets[0] weight = %d, want default weight=1", codingTargets[0].EffectiveWeight())
+	}
+	if codingTargets[1].EffectiveWeight() != 0 {
+		t.Fatalf("codingTargets[1] weight = %d, want explicit weight=0", codingTargets[1].EffectiveWeight())
+	}
+}
+
+func TestLoadConfigModelsValidationErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		toml    string
+		wantErr string
+	}{
+		{
+			name: "unknown provider in target",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"*" = [{ provider = "missing" }]
+`,
+			wantErr: `unknown provider "missing"`,
+		},
+		{
+			name: "negative target weight",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"*" = [{ provider = "openai", weight = -1 }]
+`,
+			wantErr: "weight must not be negative",
+		},
+		{
+			name: "empty target list",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"*" = []
+`,
+			wantErr: "must contain at least one target",
+		},
+		{
+			name: "only zero-weight targets without positive weight",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"*" = [{ provider = "openai", weight = 0 }]
+`,
+			wantErr: "must contain at least one target with positive weight",
+		},
+		{
+			name: "target contains asterisk instead of dollar placeholder",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"gpt-*" = [{ provider = "openai", model = "openai/gpt-*" }]
+`,
+			wantErr: `must not contain "*"`,
+		},
+		{
+			name: "capture index out of range on exact pattern",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"gpt-4o" = [{ provider = "openai", model = "openai/$1" }]
+`,
+			wantErr: `references $1, but pattern "gpt-4o" only has 0 "*" wildcard(s)`,
+		},
+		{
+			name: "capture index out of range on single wildcard pattern",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"gpt-*" = [{ provider = "openai", model = "openai/$2" }]
+`,
+			wantErr: `references $2, but pattern "gpt-*" only has 1 "*" wildcard(s)`,
+		},
+		{
+			name: "pattern with trailing whitespace",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"gpt-* " = [{ provider = "openai" }]
+`,
+			wantErr: "must not have leading or trailing whitespace",
+		},
+		{
+			name: "invalid dollar placeholder",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[model_routes]
+"gpt-*" = [{ provider = "openai", model = "openai/$model" }]
+`,
+			wantErr: "invalid placeholder",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := LoadConfig(writeTestConfig(t, tt.toml+`
+[storage]
+path = "./test.db"
+`))
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("LoadConfig() error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadConfigDefaultsDashboardListen(t *testing.T) {
 	cfg := loadTestConfig(t, `
 	[providers.openai]
 	base_url = "https://api.openai.com/v1"
 	api_key = "sk-test"
-	weight = 1
 
-	[storage.sqlite]
+	[storage]
 	path = "./test.db"
 	`)
 
-	if got := cfg.Web.Listen; got != ":8081" {
-		t.Fatalf("Web.Listen = %q, want :8081", got)
-	}
-}
-
-func TestLoadConfigRejectsNegativeProviderWeight(t *testing.T) {
-	_, err := LoadConfig(writeTestConfig(t, `
-[providers.openai]
-base_url = "https://api.openai.com/v1"
-api_key = "sk-test"
-weight = -1
-
-[storage.sqlite]
-path = "./test.db"
-`))
-	if err == nil || !strings.Contains(err.Error(), "weight must not be negative") {
-		t.Fatalf("LoadConfig() error = %v, want negative weight validation", err)
-	}
-}
-
-func TestLoadConfigRequiresPositiveProviderWeight(t *testing.T) {
-	_, err := LoadConfig(writeTestConfig(t, `
-[providers.openai]
-base_url = "https://api.openai.com/v1"
-api_key = "sk-test"
-weight = 0
-
-[storage.sqlite]
-path = "./test.db"
-`))
-	if err == nil || !strings.Contains(err.Error(), "at least one provider with positive weight") {
-		t.Fatalf("LoadConfig() error = %v, want positive weight validation", err)
-	}
-}
-
-func TestLoadConfigRequiresExplicitPositiveWeight(t *testing.T) {
-	_, err := LoadConfig(writeTestConfig(t, `
-[providers.openai]
-base_url = "https://api.openai.com/v1"
-api_key = "sk-test"
-
-[storage.sqlite]
-path = "./test.db"
-`))
-	if err == nil || !strings.Contains(err.Error(), "at least one provider with positive weight") {
-		t.Fatalf("LoadConfig() error = %v, want explicit positive weight validation", err)
+	if got := cfg.DashboardListen; got != "localhost:8081" {
+		t.Fatalf("DashboardListen = %q, want localhost:8081", got)
 	}
 }
 
@@ -96,9 +230,8 @@ func TestLoadConfigRejectsInvalidProviderName(t *testing.T) {
 [providers.`+badName+`]
 base_url = "https://api.openai.com/v1"
 api_key = "sk-test"
-weight = 1
 
-[storage.sqlite]
+[storage]
 path = "./test.db"
 `))
 		if err == nil || !strings.Contains(err.Error(), "name must match") {
@@ -112,14 +245,12 @@ func TestLoadConfigRejectsDuplicateProviderName(t *testing.T) {
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 api_key = "sk-test"
-weight = 1
 
 [providers.openai]
 base_url = "https://api.openai.com/v2"
 api_key = "sk-test"
-weight = 1
 
-[storage.sqlite]
+[storage]
 path = "./test.db"
 `))
 	if err == nil {
@@ -133,9 +264,8 @@ func TestLoadConfigCapabilitiesDefaultAndValidation(t *testing.T) {
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 api_key = "sk-test"
-weight = 1
 
-[storage.sqlite]
+[storage]
 path = "./test.db"
 `)
 	provider := cfg.Providers["openai"]
@@ -148,10 +278,9 @@ path = "./test.db"
 [providers.claude]
 base_url = "https://api.anthropic.com/v1"
 api_key = "sk-test"
-weight = 1
 capabilities = ["anthropic-messages"]
 
-[storage.sqlite]
+[storage]
 path = "./test.db"
 `)
 	provider2 := cfg2.Providers["claude"]
@@ -170,14 +299,140 @@ path = "./test.db"
 [providers.bad]
 base_url = "https://api.example.com"
 api_key = "sk-test"
-weight = 1
 capabilities = ["unsupported-cap"]
 
-[storage.sqlite]
+[storage]
 path = "./test.db"
 `))
 	if err == nil || !strings.Contains(err.Error(), "unknown capability") {
 		t.Fatalf("LoadConfig() error = %v, want unknown capability error", err)
+	}
+}
+
+func TestLoadConfigProviderTimeout(t *testing.T) {
+	cfg := loadTestConfig(t, `
+[providers.default_timeout]
+base_url = "https://default.example"
+
+[providers.zero_timeout]
+base_url = "https://zero.example"
+timeout = 0
+
+[providers.custom_timeout]
+base_url = "https://custom.example"
+timeout = 45
+
+[model_routes]
+"*" = [{ provider = "default_timeout" }]
+
+[storage]
+path = "./test.db"
+`)
+
+	if got := cfg.Providers["default_timeout"].EffectiveTimeout(); got != 300*time.Second {
+		t.Fatalf("default EffectiveTimeout() = %v, want 300s", got)
+	}
+	if got := cfg.Providers["zero_timeout"].EffectiveTimeout(); got != 0 {
+		t.Fatalf("zero EffectiveTimeout() = %v, want 0", got)
+	}
+	if got := cfg.Providers["custom_timeout"].EffectiveTimeout(); got != 45*time.Second {
+		t.Fatalf("custom EffectiveTimeout() = %v, want 45s", got)
+	}
+
+	_, err := LoadConfig(writeTestConfig(t, `
+[providers.bad]
+base_url = "https://bad.example"
+timeout = -1
+
+[storage]
+path = "./test.db"
+`))
+	if err == nil || !strings.Contains(err.Error(), "timeout must not be negative") {
+		t.Fatalf("LoadConfig() error = %v, want negative timeout error", err)
+	}
+}
+
+func TestLoadConfigRejectsUnknownFieldsAndNegativeLimits(t *testing.T) {
+	tests := []struct {
+		name    string
+		toml    string
+		wantErr string
+	}{
+		{
+			name: "removed upstream section",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[upstream]
+timeout = 60
+`,
+			wantErr: "parse config",
+		},
+		{
+			name: "removed provider weight",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+weight = 1
+`,
+			wantErr: "parse config",
+		},
+		{
+			name: "removed logging section",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[logging]
+log_request_body = false
+`,
+			wantErr: "parse config",
+		},
+		{
+			name: "negative retention_days",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[storage]
+path = "./test.db"
+retention_days = -1
+`,
+			wantErr: "retention_days must not be negative",
+		},
+		{
+			name: "negative max_body_bytes",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[cache]
+max_body_bytes = -1
+`,
+			wantErr: "max_body_bytes must not be negative",
+		},
+		{
+			name: "negative max_age",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[cache]
+max_age = -1
+`,
+			wantErr: "max_age must not be negative",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := LoadConfig(writeTestConfig(t, tt.toml))
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("LoadConfig() error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadExampleConfig(t *testing.T) {
+	if _, err := LoadConfig(filepath.Join("..", "configs", "example.toml")); err != nil {
+		t.Fatalf("LoadConfig(configs/example.toml) error = %v", err)
 	}
 }
 

@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,22 +44,34 @@ var streamBufferPool = sync.Pool{
 }
 
 type Gateway struct {
-	cfg               Config
-	activeProviders   []ProviderConfig
-	activeTotalWeight int
-	storage           *Storage
-	clients           map[string]*http.Client // keyed by provider proxy URL ("" = use env proxy settings)
-	bases             map[string]*url.URL     // keyed by provider base URL, parsed once at startup
+	cfg     Config
+	router  *modelRouter
+	storage *Storage
+	clients map[string]*http.Client // keyed by provider name (sharing transports per proxy URL)
+	bases   map[string]*url.URL     // keyed by provider base URL, parsed once at startup
 }
 
 func NewGateway(cfg Config, storage *Storage) (*Gateway, error) {
-	activeProviders, activeTotalWeight := buildActiveProviders(cfg.Providers)
-	if len(activeProviders) == 0 || activeTotalWeight <= 0 {
-		return nil, fmt.Errorf("gateway requires at least one active provider")
+	providers := make(map[string]ProviderConfig, len(cfg.Providers))
+	for name, p := range cfg.Providers {
+		if p.Name == "" {
+			p.Name = name
+		}
+		if p.Timeout != nil && *p.Timeout < 0 {
+			return nil, fmt.Errorf("config.providers.%s.timeout must not be negative", p.Name)
+		}
+		providers[name] = p
 	}
+	cfg.Providers = providers
 
-	timeout := time.Duration(cfg.Upstream.Timeout) * time.Second
-	clients := make(map[string]*http.Client)
+	normalizedRoutes, router, err := compileModelRouter(cfg.Providers, cfg.ModelRoutes)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ModelRoutes = normalizedRoutes
+
+	transports := make(map[string]*http.Transport)
+	clients := make(map[string]*http.Client, len(cfg.Providers))
 	bases := make(map[string]*url.URL, len(cfg.Providers))
 	for _, p := range cfg.Providers {
 		if _, exists := bases[p.BaseURL]; !exists {
@@ -71,50 +81,29 @@ func NewGateway(cfg Config, storage *Storage) (*Gateway, error) {
 			}
 			bases[p.BaseURL] = base
 		}
-		if _, exists := clients[p.Proxy]; exists {
-			continue
+		transport, exists := transports[p.Proxy]
+		if !exists {
+			transport, err = buildTransport(p.Proxy, defaultMaxIdleConnsPerHost)
+			if err != nil {
+				return nil, fmt.Errorf("build transport for proxy %q: %w", p.Proxy, err)
+			}
+			transports[p.Proxy] = transport
 		}
-		transport, err := buildTransport(p.Proxy, cfg.Upstream.MaxIdleConnsPerHost)
-		if err != nil {
-			return nil, fmt.Errorf("build transport for proxy %q: %w", p.Proxy, err)
+		clients[p.Name] = &http.Client{
+			Transport: transport,
+			Timeout:   p.EffectiveTimeout(),
 		}
-		clients[p.Proxy] = &http.Client{Transport: transport, Timeout: timeout}
 	}
 
 	service := &Gateway{
-		cfg:               cfg,
-		activeProviders:   activeProviders,
-		activeTotalWeight: activeTotalWeight,
-		storage:           storage,
-		clients:           clients,
-		bases:             bases,
+		cfg:     cfg,
+		router:  router,
+		storage: storage,
+		clients: clients,
+		bases:   bases,
 	}
 
 	return service, nil
-}
-
-// buildActiveProviders filters out providers with non-positive weight and
-// orders the rest for failover: heavier providers first, ties broken by name
-// so the order is deterministic across restarts.
-func buildActiveProviders(providers map[string]ProviderConfig) ([]ProviderConfig, int) {
-	activeProviders := make([]ProviderConfig, 0, len(providers))
-	totalWeight := 0
-	for _, provider := range providers {
-		if provider.Weight <= 0 {
-			continue
-		}
-		activeProviders = append(activeProviders, provider)
-		totalWeight += provider.Weight
-	}
-
-	slices.SortFunc(activeProviders, func(a, b ProviderConfig) int {
-		if a.Weight != b.Weight {
-			return b.Weight - a.Weight
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-
-	return activeProviders, totalWeight
 }
 
 func buildTransport(proxyURL string, maxIdleConnsPerHost int) (*http.Transport, error) {
@@ -131,75 +120,18 @@ func buildTransport(proxyURL string, maxIdleConnsPerHost int) (*http.Transport, 
 }
 
 func (g *Gateway) clientForProvider(provider ProviderConfig) *http.Client {
-	return g.clients[provider.Proxy]
+	return g.clients[provider.Name]
 }
 
-// pickProvider selects from the startup-precomputed active provider set by
-// drawing one random number in [0, totalWeight) and walking the weights until
-// the cumulative range covers that value.
-func (g *Gateway) pickProvider() ProviderConfig {
-	if len(g.activeProviders) == 1 {
-		return g.activeProviders[0]
-	}
-
-	pick := mrand.IntN(g.activeTotalWeight)
-	for _, provider := range g.activeProviders {
-		pick -= provider.Weight
-		if pick < 0 {
-			return provider
-		}
-	}
-
-	return g.activeProviders[len(g.activeProviders)-1]
-}
-
-func (g *Gateway) providersForCapability(capName string) []ProviderConfig {
-	var matched []ProviderConfig
-	for _, p := range g.activeProviders {
-		if p.HasCapability(capName) {
-			matched = append(matched, p)
-		}
-	}
-	return matched
-}
-
-func (g *Gateway) pickProviderForCapability(capName string) (ProviderConfig, error) {
-	candidates := g.providersForCapability(capName)
-	if len(candidates) == 0 {
-		return ProviderConfig{}, fmt.Errorf("no active provider configured for capability %q", capName)
-	}
-	if len(candidates) == 1 {
-		return candidates[0], nil
-	}
-
-	totalWeight := 0
-	for _, p := range candidates {
-		totalWeight += p.Weight
-	}
-	if totalWeight <= 0 {
-		return candidates[0], nil
-	}
-
-	pick := mrand.IntN(totalWeight)
-	for _, provider := range candidates {
-		pick -= provider.Weight
-		if pick < 0 {
-			return provider, nil
-		}
-	}
-
-	return candidates[len(candidates)-1], nil
-}
-
-// resolveProvider determines the provider to handle the request and the path
-// that should be used upstream.
+// resolveProvider checks whether the request pins a provider explicitly via the
+// "/provider/<provider>/" URL prefix and computes the upstream path.
 //
-// If path starts with "/provider/<provider>/", the named provider is selected
-// explicitly (disabling failover) and the returned path has the
-// "/provider/<provider>" prefix stripped. Otherwise an active provider is
-// picked by weighted random and path is returned unchanged. The request itself
-// is never modified, so resolveProvider stays idempotent and callers decide
-// when to apply the rewritten path.
+// If path starts with "/provider/<provider>/", the named provider is returned
+// with explicit=true (disabling failover) and the "/provider/<provider>" prefix
+// stripped. Otherwise an empty ProviderConfig is returned with path unchanged,
+// leaving target selection to the model router. The request itself is never
+// modified, so resolveProvider stays idempotent and callers decide when to
+// apply the rewritten path.
 func (g *Gateway) resolveProvider(path string) (ProviderConfig, string, bool, error) {
 	if path == providerPathRoot {
 		return ProviderConfig{}, path, false, fmt.Errorf("missing provider name: use %s<name>/...", providerPathPrefix)
@@ -344,7 +276,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	proto := findProtocol(r.URL.Path)
 	if proto == nil {
 		if !explicit {
-			provider = g.pickProvider()
+			provider = g.router.pickPassthroughProvider(r.URL.Path)
 		}
 		g.proxyPassthrough(w, r, provider)
 		return
@@ -358,18 +290,29 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// For unpinned requests, select capability-compatible provider BEFORE PrepareBody
-	// so that model overrides and cache key correspond to the actual provider.
-	if !explicit {
-		picked, err := g.pickProviderForCapability(proto.Name())
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
-			return
-		}
-		provider = picked
+	fields, fieldsOK := decodeJSONObject(requestBody)
+	var requestedModel string
+	if fieldsOK {
+		requestedModel, _ = fields.values["model"].(string)
 	}
 
-	meta, err := proto.PrepareBody(r.URL.Path, requestBody, provider, g.cfg.Cache.Enable)
+	var candidates []routeCandidate
+	if explicit {
+		candidates = []routeCandidate{{
+			provider:      provider,
+			modelOverride: g.router.resolveExplicitModelOverride(provider.Name, requestedModel),
+		}}
+	} else {
+		var status int
+		candidates, status, err = g.router.resolveCandidates(proto.Name(), requestedModel)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		provider = candidates[0].provider
+	}
+
+	meta, err := prepareProtocolBody(proto, r.URL.Path, requestBody, fields, fieldsOK, candidates[0].modelOverride, g.cfg.Cache.Enable)
 	if err != nil {
 		logError("failed to analyze request: %v", err)
 		// Fallback to original body and default meta
@@ -389,8 +332,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		Model:       meta.EffectiveModel,
 		Provider:    provider.Name,
 		CacheKey:    meta.CacheKey,
-		RequestBody: g.requestBodyForStorage(meta),
-		SessionBody: g.sessionRequestBodyFallback(meta),
+		RequestBody: meta.EffectiveBody,
 	}
 
 	if canUseCache(r, meta, g.cfg.Cache) {
@@ -413,12 +355,12 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if meta.Stream {
-		g.proxyStream(w, r, requestBody, meta, &requestLog, provider, !explicit, proto)
+		g.proxyStream(w, r, requestBody, fields, fieldsOK, meta, &requestLog, candidates, proto)
 		return
 	}
 
-	// Non-stream: try provider, failover to remaining active providers on failure (if not explicitly requested)
-	resp, meta, err := g.forwardWithFailover(r, requestBody, &requestLog, provider, meta, !explicit)
+	// Non-stream: try primary target, failover to remaining targets on failure (when unpinned)
+	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, &requestLog, candidates, meta, proto)
 	if resp == nil {
 		g.respondBadGateway(w, r, requestLog, err)
 		return
@@ -459,8 +401,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	responseLog := ResponseLog{
 		RequestID:    requestLog.ID,
 		StatusCode:   resp.StatusCode,
-		ResponseBody: g.responseBodyForStorage(responseBody, canCache),
-		SessionBody:  g.sessionResponseBodyFallback(responseBody, canCache),
+		ResponseBody: responseBody,
 		DurationMS:   elapsed.Milliseconds(),
 	}
 	g.saveExchange(requestLog, responseLog, usage)
@@ -474,8 +415,8 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	logInfo("[%s] [%s] [%d] %s %s (%.3fs)", requestLog.ID, requestLog.Provider, resp.StatusCode, r.Method, r.URL.String(), elapsed.Seconds())
 }
 
-func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBody []byte, meta RequestMeta, requestLog *RequestLog, provider ProviderConfig, canFailover bool, proto Protocol) {
-	resp, meta, err := g.forwardWithFailover(r, requestBody, requestLog, provider, meta, canFailover)
+func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBody []byte, fields requestFields, fieldsOK bool, meta RequestMeta, requestLog *RequestLog, candidates []routeCandidate, proto Protocol) {
+	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, requestLog, candidates, meta, proto)
 	if resp == nil {
 		g.respondBadGateway(w, r, *requestLog, err)
 		return
@@ -487,21 +428,12 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 
 	flusher, _ := w.(http.Flusher)
 	auditor := proto.NewStreamAuditor(requestLog.ID)
-	var captured *bytes.Buffer
-	var limit int64
-	if g.cfg.Logging.LogResponseBody || g.cfg.Verbose || canUseCache(r, meta, g.cfg.Cache) {
-		captured = &bytes.Buffer{}
-		if g.cfg.Logging.LogResponseBody || g.cfg.Verbose {
-			limit = 0 // No limit for logging/verbose
-		} else {
-			limit = g.cfg.Cache.MaxBodyBytes
-		}
-	}
+	var captured bytes.Buffer
 	bufferPtr := streamBufferPool.Get().(*[]byte)
 	buffer := *bufferPtr
 	defer streamBufferPool.Put(bufferPtr)
 
-	var readFailed, writeFailed, clientCanceled, capturedTruncated bool
+	var readFailed, writeFailed, clientCanceled bool
 	for {
 		n, readErr := resp.Body.Read(buffer)
 		if n > 0 {
@@ -523,15 +455,7 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 				logError("[%s] [%s] stream usage extraction failed: %v", requestLog.ID, requestLog.Provider, err)
 				// Do not break, keep proxying the stream
 			}
-			if captured != nil {
-				if limit == 0 {
-					_, _ = captured.Write(chunk)
-				} else if int64(captured.Len()+len(chunk)) <= limit {
-					_, _ = captured.Write(chunk)
-				} else {
-					capturedTruncated = true
-				}
-			}
+			_, _ = captured.Write(chunk)
 		}
 
 		if readErr == io.EOF {
@@ -550,16 +474,10 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 	}
 
 	elapsed := time.Since(requestLog.CreatedAt)
+	capturedBytes := captured.Bytes()
 
-	if captured != nil && captured.Len() > 0 {
-		if g.cfg.Verbose {
-			logInfo("Stream Response Body: %s", captured.Bytes())
-		}
-	}
-
-	var capturedBytes []byte
-	if captured != nil {
-		capturedBytes = captured.Bytes()
+	if len(capturedBytes) > 0 && g.cfg.Verbose {
+		logInfo("Stream Response Body: %s", capturedBytes)
 	}
 
 	statusCode := resp.StatusCode
@@ -569,18 +487,15 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 		statusCode = http.StatusBadGateway
 	}
 
-	isStreamComplete := auditor.IsComplete() && !capturedTruncated
-	canCache := canStoreCachedResponse(r, meta, statusCode, capturedBytes, isStreamComplete, g.cfg.Cache)
+	canCache := canStoreCachedResponse(r, meta, statusCode, capturedBytes, auditor.IsComplete(), g.cfg.Cache)
 	if !canCache {
 		requestLog.CacheKey = ""
 	}
-	responseBody := g.responseBodyForStorage(capturedBytes, canCache)
 
 	responseLog := ResponseLog{
 		RequestID:    requestLog.ID,
 		StatusCode:   statusCode,
-		ResponseBody: responseBody,
-		SessionBody:  g.sessionResponseBodyFallback(capturedBytes, canCache),
+		ResponseBody: capturedBytes,
 		DurationMS:   elapsed.Milliseconds(),
 	}
 	g.saveExchange(*requestLog, responseLog, auditor.Usage())
@@ -594,8 +509,7 @@ func (g *Gateway) serveCachedResponse(w http.ResponseWriter, r *http.Request, st
 	responseLog := ResponseLog{
 		RequestID:         requestLog.ID,
 		StatusCode:        cached.StatusCode,
-		ResponseBody:      g.cachedResponseBodyForStorage(cached.ResponseBody),
-		SessionBody:       g.sessionCachedResponseBodyFallback(cached.ResponseBody),
+		ResponseBody:      cached.ResponseBody,
 		DurationMS:        duration.Milliseconds(),
 		FromCache:         true,
 		CacheHitRequestID: cached.RequestID,
@@ -903,33 +817,20 @@ type attemptResult struct {
 func (g *Gateway) forwardWithFailover(
 	r *http.Request,
 	requestBody []byte,
+	fields requestFields,
+	fieldsOK bool,
 	requestLog *RequestLog,
-	primary ProviderConfig,
+	candidates []routeCandidate,
 	primaryMeta RequestMeta,
-	allowFailover bool,
+	proto Protocol,
 ) (*http.Response, RequestMeta, error) {
-	candidates := []ProviderConfig{primary}
-	proto := findProtocol(r.URL.Path)
-	capName := ""
-	if proto != nil {
-		capName = proto.Name()
-	}
-	if allowFailover && g.cfg.Failover.Enable && len(g.activeProviders) > 1 {
-		for _, p := range g.activeProviders {
-			if p.Name != primary.Name {
-				if capName == "" || p.HasCapability(capName) {
-					candidates = append(candidates, p)
-				}
-			}
-		}
-	}
-
 	var (
 		lastHTTP *attemptResult
 		lastErr  *attemptResult
 	)
 
-	for i, p := range candidates {
+	for i, cand := range candidates {
+		p := cand.provider
 		meta := primaryMeta
 		if i > 0 {
 			if r.Context().Err() != nil {
@@ -937,11 +838,7 @@ func (g *Gateway) forwardWithFailover(
 				break
 			}
 			var err error
-			if proto != nil {
-				meta, err = proto.PrepareBody(r.URL.Path, requestBody, p, g.cfg.Cache.Enable)
-			} else {
-				meta, err = AnalyzeRequest(r.URL.Path, requestBody, p, g.cfg.Cache.Enable)
-			}
+			meta, err = prepareProtocolBody(proto, r.URL.Path, requestBody, fields, fieldsOK, cand.modelOverride, g.cfg.Cache.Enable)
 			if err != nil {
 				logError("failed to analyze request for failover provider: %v", err)
 				meta = RequestMeta{EffectiveBody: requestBody}
@@ -996,8 +893,7 @@ func (g *Gateway) applyLogMetadata(requestLog *RequestLog, provider ProviderConf
 	requestLog.Model = meta.EffectiveModel
 	requestLog.Provider = provider.Name
 	requestLog.CacheKey = meta.CacheKey
-	requestLog.RequestBody = g.requestBodyForStorage(meta)
-	requestLog.SessionBody = g.sessionRequestBodyFallback(meta)
+	requestLog.RequestBody = meta.EffectiveBody
 }
 
 func (g *Gateway) respondBadGateway(w http.ResponseWriter, r *http.Request, requestLog RequestLog, err error) {
@@ -1172,48 +1068,6 @@ func isHopByHopHeader(header string) bool {
 	default:
 		return false
 	}
-}
-
-func (g *Gateway) requestBodyForStorage(meta RequestMeta) []byte {
-	if !g.cfg.Logging.LogRequestBody {
-		return nil
-	}
-	return meta.EffectiveBody
-}
-
-func (g *Gateway) sessionRequestBodyFallback(meta RequestMeta) []byte {
-	if g.cfg.Logging.LogRequestBody {
-		return nil
-	}
-	return meta.EffectiveBody
-}
-
-func (g *Gateway) responseBodyForStorage(responseBody []byte, canCache bool) []byte {
-	if g.cfg.Logging.LogResponseBody || canCache {
-		return responseBody
-	}
-	return nil
-}
-
-func (g *Gateway) sessionResponseBodyFallback(responseBody []byte, canCache bool) []byte {
-	if g.cfg.Logging.LogResponseBody || canCache {
-		return nil
-	}
-	return responseBody
-}
-
-func (g *Gateway) cachedResponseBodyForStorage(responseBody []byte) []byte {
-	if g.cfg.Logging.LogResponseBody {
-		return responseBody
-	}
-	return nil
-}
-
-func (g *Gateway) sessionCachedResponseBodyFallback(responseBody []byte) []byte {
-	if g.cfg.Logging.LogResponseBody {
-		return nil
-	}
-	return responseBody
 }
 
 func (g *Gateway) saveExchange(requestLog RequestLog, responseLog ResponseLog, usage *UsageLog) {
