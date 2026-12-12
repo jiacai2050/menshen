@@ -1,6 +1,8 @@
 # menshen (门神)
 
-**menshen** is a lightweight, local-first AI Gateway written in Go. It proxies **OpenAI-compatible** and **Anthropic-compatible** APIs through a single standalone binary backed by SQLite—giving you unified credential management, model routing, automatic failover, deterministic response caching, and full local observability without sending your traffic or keys to any third-party cloud proxy.
+**menshen** is a lightweight, local-first AI gateway written in Go. One binary, one SQLite file: no Docker, no Postgres, no Redis. Your keys and traffic never leave your machine.
+
+Built for coding-agent workflows: unified credentials, model routing with weighted failover, zero-token response caching, and automatic reconstruction of agent sessions from stateless HTTP traffic.
 
 **[Website](https://jiacai2050.github.io/menshen/)** · **[Documentation](https://jiacai2050.github.io/menshen/docs/)**
 
@@ -29,15 +31,18 @@ flowchart LR
 
 ## Highlights
 
-- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy in a single binary.
-- **Keep Keys Local**: Inject upstream API keys from `config.toml`; clients only see a local token.
-- **Routing & Failover**: Route models with wildcards, rewrite names, and fail over automatically on errors or rate limits.
-- **Zero-Token Caching**: Replay identical JSON and streaming SSE responses across providers.
-- **Built-in Dashboard & Sessions**: Offline Web UI for usage trends, audit logs, and Coding Agent session timelines.
+- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary.
+- **Keep Keys Local**: Inject upstream API keys from `config.toml`; clients only see a local token. No third-party cloud proxy.
+- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and keep cold standbys for errors and `429` rate limits.
+- **Zero-Token Caching**: Identical requests cost zero upstream tokens, even across providers. Replays both JSON and streaming SSE responses.
+- **Agent Session Reconstruction**: Turns hundreds of stateless agent requests into multi-turn timelines that survive restarts and context compaction; export as Markdown/JSON. Works with Claude Code, Cursor, and any OpenAI/Anthropic SDK.
+- **Offline Dashboard & Route Tester**: Usage trends, full audit payloads, and dry-run routing decisions, all embedded with no CDN.
 
 | Overview & Trends | Audit Logs |
 | :---: | :---: |
-| ![Overview](docs/screenshot-overview.webp) | ![Logs](docs/screenshot-logs.webp) |
+| ![Overview](docs/screenshot/overview.webp) | ![Logs](docs/screenshot/logs.webp) |
+| **Agent Sessions** | **Route Tester** |
+| ![Sessions](docs/screenshot/sessions.webp) | ![Route Tester](docs/screenshot/route-tester.webp) |
 
 ## Quick Start
 
@@ -74,10 +79,18 @@ base_url = "https://api.anthropic.com/v1"
 api_key = "${ANTHROPIC_API_KEY}"
 capabilities = ["anthropic-messages"]
 
+[providers.openrouter]
+base_url = "https://openrouter.ai/api/v1"
+api_key = "${OPENROUTER_API_KEY}"
+capabilities = ["openai-completions", "anthropic-messages"]
+
 [model_routes]
 "gpt-*"      = [{ provider = "openai" }]
 "deepseek-*" = [{ provider = "deepseek" }]
-"claude-*"   = [{ provider = "claude" }]
+"claude-*"   = [
+  { provider = "claude" },
+  { provider = "openrouter", model = "anthropic/$0", weight = 0 }, # cold standby: tried only on failure
+]
 ```
 
 Start the gateway (API proxy on `:8080`, Dashboard on `localhost:8081`):

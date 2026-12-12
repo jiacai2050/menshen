@@ -36,7 +36,8 @@ jobs:
       - name: Build landing page and mdBook docs
         run: |
           mkdir -p _site
-          cp docs/index.html docs/install.sh docs/*.webp _site/
+          cp docs/index.html docs/install.sh _site/
+          cp -r docs/screenshot _site/
           mdbook build docs -d "$(pwd)/_site/docs"
 
       - name: Upload artifact

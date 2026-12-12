@@ -15,7 +15,7 @@
         }
         .tester-form {
             display: grid;
-            grid-template-columns: minmax(220px, 1.8fr) minmax(180px, 1fr) minmax(160px, 0.9fr) auto;
+            grid-template-columns: minmax(220px, 1.8fr) minmax(180px, 1fr) auto;
             gap: 0.85rem;
             padding: 1.15rem;
             align-items: end;
@@ -192,15 +192,6 @@
                             <option value="/v1/messages">/v1/messages (Anthropic)</option>
                         </select>
                     </div>
-                    <div class="field-group">
-                        <label class="field-label" for="provider-select">Pin Provider (optional)</label>
-                        <select id="provider-select" class="select-input" x-model="pinnedProvider">
-                            <option value="">Auto (model_routes)</option>
-                            <template x-for="p in providers" :key="p.name">
-                                <option :value="p.name" x-text="'/provider/' + p.name"></option>
-                            </template>
-                        </select>
-                    </div>
                     <button type="submit" class="test-btn">Test Route</button>
                 </form>
             </section>
@@ -288,7 +279,7 @@
                                                 <div class="rewrite-note">passthrough</div>
                                             </template>
                                         </td>
-                                        <td class="num-col mono-val" x-text="t.role === 'pinned' ? '—' : t.weight"></td>
+                                        <td class="num-col mono-val" x-text="t.weight"></td>
                                         <td class="muted-val" x-text="targetNote(t)"></td>
                                     </tr>
                                 </template>
@@ -362,7 +353,6 @@
             return {
                 model: '',
                 path: '/v1/chat/completions',
-                pinnedProvider: '',
                 providers: [],
                 routes: [],
                 result: null,
@@ -383,9 +373,6 @@
                         model: this.model.trim(),
                         path: this.path,
                     });
-                    if (this.pinnedProvider) {
-                        params.set('provider', this.pinnedProvider);
-                    }
                     try {
                         this.result = await fetchJSON('/__report/route-test?' + params.toString());
                         this.error = '';
@@ -396,7 +383,6 @@
                 },
 
                 tryPattern(pattern) {
-                    this.pinnedProvider = '';
                     this.model = this.sampleModelForPattern(pattern);
                     this.runTest();
                 },
@@ -416,19 +402,17 @@
 
                 failoverLabel() {
                     if (!this.result) return '';
-                    if (this.result.explicit) return 'Disabled (pinned provider)';
                     if (this.result.failover_enabled) return 'Enabled';
                     return 'Single target';
                 },
 
                 roleBadgeClass(role) {
-                    if (role === 'primary' || role === 'pinned') return 'status-ok';
+                    if (role === 'primary') return 'status-ok';
                     if (role === 'standby') return 'status-cancel';
                     return 'status-err';
                 },
 
                 roleLabel(t) {
-                    if (t.role === 'pinned') return 'Pinned';
                     if (t.role === 'primary') {
                         const pct = Math.round(t.primary_chance * 10) / 10;
                         return 'Primary · ' + pct + '%';
@@ -438,7 +422,6 @@
                 },
 
                 targetNote(t) {
-                    if (t.role === 'pinned') return 'Explicitly selected via /provider/ prefix; failover disabled';
                     if (t.role === 'skipped') return t.skip_reason || 'Skipped';
                     if (t.role === 'standby') return 'Cold standby; only used if all primary targets fail';
                     return 'Selected by weight; remaining eligible targets act as failover backups';

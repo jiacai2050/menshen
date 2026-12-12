@@ -48,6 +48,8 @@ With this config:
 >
 > To dry-run a model name against your live rules without upstream traffic, use the dashboard's Route Tester (`http://localhost:8081/routes`) or `GET /__report/route-test?model=<name>&path=/v1/chat/completions`. Both show the winning pattern, `*` captures, rewritten model, and primary/standby targets.
 
+![Route Tester](../screenshot/route-tester.webp)
+
 ## 1. How a request is routed
 
 ```mermaid
@@ -57,12 +59,7 @@ flowchart TD
     classDef warn stroke:#d97706,stroke-width:2px;
     classDef err stroke:#c92a2a,stroke-width:2px;
 
-    Req["Incoming Request<br/>(endpoint + model)"] --> PinCheck{"/provider/name<br/>prefix?"}
-
-    PinCheck -->|"Yes"| Pin["Pin named provider<br/>(failover disabled)"]
-    Pin --> Send
-
-    PinCheck -->|"No"| Exact{"1. Exact key match?"}
+    Req["Incoming Request<br/>(endpoint + model)"] --> Exact{"1. Exact key match?"}
     Exact -->|"Yes"| Cap
     Exact -->|"No"| Glob{"Wildcard '*' match?<br/>(most literal chars wins)"}
     Glob -->|"No"| Err400["400 Bad Request"]
@@ -77,8 +74,8 @@ flowchart TD
     Res -->|"Yes"| Failover["Next target: remaining weight > 0<br/>then weight = 0 standby"]
     Failover --> Send
 
-    class Req,PinCheck,Exact,Glob,Cap,Pick,Send step;
-    class Pin,Failover,Res warn;
+    class Req,Exact,Glob,Cap,Pick,Send step;
+    class Failover,Res warn;
     class Done ok;
     class Err400,Err503 err;
 ```
@@ -148,22 +145,7 @@ One `menshen` port handles both OpenAI and Anthropic APIs. Each provider declare
 - For dual-protocol aggregators (OpenRouter, Cloudflare AI Gateway), list both: `capabilities = ["openai-completions", "anthropic-messages"]`.
 - Utility endpoints like `GET /v1/models`, `/v1/files`, and `/v1/messages/count_tokens` pass through without body buffering, still choosing a provider that supports that path's protocol.
 
-## 4. Explicit provider pinning (`/provider/<name>`)
-
-To bypass `[model_routes]` and force a request onto a specific provider (for debugging or temporary overrides), prefix the path with `/provider/<name>`:
-
-```bash
-curl http://localhost:8080/provider/deepseek/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model": "deepseek-chat", "messages": [{"role": "user", "content": "Hello!"}]}'
-```
-
-- Works even if `<name>` is not listed in `[model_routes]`.
-- Strips `/provider/<name>` before forwarding upstream and disables failover.
-- Still applies any `model` rewrite defined for `<name>` in a matching `[model_routes]` rule; otherwise forwards `"model"` as-is.
-- Returns `400 Bad Request` if `<name>` does not support the endpoint's protocol.
-
-## 5. Common recipes
+## 4. Common recipes
 
 ### Claude Code fast vs. reasoning split
 

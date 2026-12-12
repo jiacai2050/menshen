@@ -358,7 +358,43 @@ const (
 	END`
 )
 
-func (s *Storage) RequestLogs(days int, limit int) ([]LogEntry, error) {
+// LogPage is one page of audit log entries plus the total number of matches.
+type LogPage struct {
+	Entries []LogEntry `json:"entries"`
+	Total   int        `json:"total"`
+}
+
+// RequestLogs returns a page of audit logs newest-first, optionally filtered by
+// a case-insensitive substring query (id/model/provider/path/preview) and a
+// status class ("2xx", "4xx", "5xx", "499").
+func (s *Storage) RequestLogs(days, limit, offset int, query, status string) (*LogPage, error) {
+	const joins = `
+		FROM request_logs rl
+		JOIN response_logs rs ON rs.request_id = rl.id
+		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
+		LEFT JOIN session_turns st ON st.request_id = rl.id`
+	where := ` WHERE rl.created_at >= (unixepoch('now', ?) * 1000)`
+	args := []any{fmt.Sprintf("-%d days", days)}
+	switch status {
+	case "2xx":
+		where += ` AND rs.status_code >= 200 AND rs.status_code < 300`
+	case "4xx":
+		where += ` AND rs.status_code >= 400 AND rs.status_code < 500 AND rs.status_code != 499`
+	case "5xx":
+		where += ` AND rs.status_code >= 500`
+	case "499":
+		where += ` AND rs.status_code = 499`
+	}
+	if query != "" {
+		where += ` AND instr(lower(rl.id || ' ' || COALESCE(rl.model, '') || ' ' || COALESCE(rl.provider, '') || ' ' || rl.path || ' ' || COALESCE(NULLIF(st.last_input_preview, ''), st.title, '')), lower(?)) > 0`
+		args = append(args, query)
+	}
+
+	page := &LogPage{}
+	if err := s.db.QueryRow(`SELECT COUNT(*)`+joins+where, args...).Scan(&page.Total); err != nil {
+		return nil, fmt.Errorf("count request logs: %w", err)
+	}
+
 	rows, err := s.db.Query(`
 		SELECT
 			rl.id, rl.created_at, rl.model, COALESCE(rl.provider, ''), rl.path,
@@ -366,21 +402,15 @@ func (s *Storage) RequestLogs(days int, limit int) ([]LogEntry, error) {
 			COALESCE(ul.total_tokens, 0),
 			COALESCE(st.messages_count, 0) AS req_messages,
 			CASE WHEN rs.status_code >= 400 THEN 0 ELSE 1 END AS resp_messages,
-			COALESCE(NULLIF(st.last_input_preview, ''), st.title, '') AS req_preview
-		FROM request_logs rl
-		JOIN response_logs rs ON rs.request_id = rl.id
-		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
-		LEFT JOIN session_turns st ON st.request_id = rl.id
-		WHERE rl.created_at >= (unixepoch('now', ?) * 1000)
+			COALESCE(NULLIF(st.last_input_preview, ''), st.title, '') AS req_preview`+joins+where+`
 		ORDER BY rl.created_at DESC
-		LIMIT ?
-	`, fmt.Sprintf("-%d days", days), limit)
+		LIMIT ? OFFSET ?
+	`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, fmt.Errorf("query request logs: %w", err)
 	}
 	defer rows.Close()
 
-	var logs []LogEntry
 	for rows.Next() {
 		var l LogEntry
 		if err := rows.Scan(
@@ -392,9 +422,37 @@ func (s *Storage) RequestLogs(days int, limit int) ([]LogEntry, error) {
 		); err != nil {
 			return nil, fmt.Errorf("scan log entry: %w", err)
 		}
-		logs = append(logs, l)
+		page.Entries = append(page.Entries, l)
 	}
-	return logs, nil
+	return page, rows.Err()
+}
+
+// DeleteRequestLog removes one audited exchange; child rows (response, usage,
+// bodies, session turn) are removed by ON DELETE CASCADE.
+func (s *Storage) DeleteRequestLog(id string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM request_logs WHERE id = ?`, id)
+	if err != nil {
+		return false, fmt.Errorf("delete request log: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("delete request log rows: %w", err)
+	}
+	return n > 0, nil
+}
+
+// DeleteSession removes a session's turns together with all of their audited
+// exchanges (cascading to responses, usage, and bodies).
+func (s *Storage) DeleteSession(id string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM request_logs WHERE id IN (SELECT request_id FROM session_turns WHERE session_id = ?)`, id)
+	if err != nil {
+		return false, fmt.Errorf("delete session: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("delete session rows: %w", err)
+	}
+	return n > 0, nil
 }
 
 func (s *Storage) RequestDetail(id string) (*LogDetail, error) {

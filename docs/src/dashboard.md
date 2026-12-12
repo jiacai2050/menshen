@@ -6,6 +6,8 @@
 
 The Overview page (`/` or `/overview`) shows summary totals (requests, cache hit rate, total tokens, prompt tokens, completion tokens, and upstream prompt-cached tokens) over a selectable window (7, 14, 30, or 90 days), daily charts for requests and tokens, and per-provider and per-model breakdowns.
 
+![Overview](../screenshot/overview.webp)
+
 ### Streaming usage extraction
 
 Many clients set `stream: true` without asking the upstream for usage stats. `menshen` captures token counts automatically:
@@ -15,13 +17,17 @@ Many clients set `stream: true` without asking the upstream for usage stats. `me
 
 ### Audit logs (`/logs` and `/logs/<id>`)
 
-Filter individual HTTP exchanges by model, provider, status code, or keyword. Opening `/logs/<request_id>` shows structured conversation messages with collapsible reasoning/thinking blocks, tool calls, tool results, and raw JSON.
+Search individual log entries server-side by request ID, model, provider, path, or prompt preview, and filter by status class (2xx/4xx/5xx/499). Results are paginated (100 per page, "Load more" appends). Opening `/logs/<request_id>` shows structured conversation messages with collapsible reasoning/thinking blocks, tool calls, tool results, and raw JSON. A log entry can be deleted from its detail view; child rows (response, usage, bodies, session turn) are removed by cascade.
+
+![Audit logs](../screenshot/logs.webp)
 
 ## 2. Sessions and workflow aggregation (`/sessions`)
 
 A single Coding Agent run (Claude Code, Cursor, Cline, or a custom agent) often generates 50 to 300 stateless HTTP requests, each resending the entire conversation history. Standard clients rarely send a custom `X-Session-ID` header.
 
 `menshen` groups these flat requests into chronological multi-turn sessions automatically, surviving multi-day pauses, gateway restarts, mid-session model switches, and context compactions.
+
+![Sessions workspace](../screenshot/sessions.webp)
 
 ### Architecture: classify on write, zero-BLOB list reads
 
@@ -105,4 +111,4 @@ Existing SQLite databases from older versions of `menshen` are backfilled automa
 
 ### Inspecting and exporting workflows
 
-Opening `/sessions/<session_id>` deduplicates repeated history so each step displays only the new messages, tool calls, tool outputs, and assistant reply, with buttons to copy Markdown or export `.md` and `.json`.
+Opening `/sessions/<session_id>` deduplicates repeated history so each step displays only the new messages, tool calls, tool outputs, and assistant reply, with buttons to copy Markdown or export `.md` and `.json`. Deleting a session removes all of its turns and their underlying request logs.

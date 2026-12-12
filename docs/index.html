@@ -1081,7 +1081,7 @@
               <p class="section-note" style="margin-top: 0.45rem;">
                 The embedded dashboard turns local SQLite logs into clear views of traffic, models, cache hit rates, and token usage. No account, no telemetry, no CDN calls.
               </p>
-              <p class="dashboard-meta">Usage trends · Model breakdown · Audit logs · Offline-ready</p>
+              <p class="dashboard-meta">Usage trends · Audit logs · Agent sessions · Route tester · Offline-ready</p>
             </div>
 
             <div class="segmented" role="tablist" aria-label="Dashboard screenshots">
@@ -1090,6 +1090,12 @@
               </button>
               <button type="button" class="segmented-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-logs" data-shot-tab="shot-logs">
                 Audit Logs
+              </button>
+              <button type="button" class="segmented-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-sessions" data-shot-tab="shot-sessions">
+                Sessions
+              </button>
+              <button type="button" class="segmented-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-routes" data-shot-tab="shot-routes">
+                Route Tester
               </button>
             </div>
           </div>
@@ -1100,10 +1106,16 @@
               <span id="shot-caption">Overview &amp; Model Breakdown</span>
             </div>
             <figure class="preview-panel" id="shot-overview" role="tabpanel">
-              <img src="screenshot-overview.webp" alt="menshen dashboard showing total requests, cache hit rate, daily usage trend, and model breakdown" />
+              <img src="screenshot/overview.webp" alt="menshen dashboard showing total requests, cache hit rate, daily usage trend, and model breakdown" />
             </figure>
             <figure class="preview-panel" id="shot-logs" role="tabpanel" hidden>
-              <img src="screenshot-logs.webp" alt="menshen audit logs view showing timestamp, model, HTTP status, request/response preview, and token count" loading="lazy" />
+              <img src="screenshot/logs.webp" alt="menshen audit logs view showing timestamp, model, HTTP status, request/response preview, and token count" loading="lazy" />
+            </figure>
+            <figure class="preview-panel" id="shot-sessions" role="tabpanel" hidden>
+              <img src="screenshot/sessions.webp" alt="menshen sessions workspace showing a coding-agent conversation timeline with tool calls and export actions" loading="lazy" />
+            </figure>
+            <figure class="preview-panel" id="shot-routes" role="tabpanel" hidden>
+              <img src="screenshot/route-tester.webp" alt="menshen route tester dry-running a model name against routing rules with primary and standby targets" loading="lazy" />
             </figure>
           </div>
         </div>
@@ -1265,6 +1277,8 @@
         const captions = {
           "shot-overview": "Overview & Model Breakdown",
           "shot-logs": "Audit Logs & Token Usage",
+          "shot-sessions": "Agent Session Timelines",
+          "shot-routes": "Route Tester Dry-Run",
         };
 
         const activateShot = (tab) => {

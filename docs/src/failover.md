@@ -43,6 +43,6 @@ flowchart LR
 
 For `stream: true` requests, failover only runs before response headers and SSE chunks are written to the client. Once HTTP `200 OK` chunks start flowing, mid-stream drops are not retried so the client does not receive corrupted or duplicated output.
 
-If the client disconnects or cancels mid-flight, `menshen` aborts remaining failover attempts and logs status code `499` (Client Closed Request). Requests pinned via `/provider/<name>/...` skip failover completely so responses from that provider are returned directly.
+If the client disconnects or cancels mid-flight, `menshen` aborts remaining failover attempts and logs status code `499` (Client Closed Request).
 
 If every target in the rule fails, `menshen` passes through the last upstream HTTP response (preserving its status code and error body). It returns `502 Bad Gateway` with the recorded transport error only when every attempt failed at the network layer.

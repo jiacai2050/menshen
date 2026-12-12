@@ -39,10 +39,10 @@
                     <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                     </svg>
-                    <input type="search" class="search-input" aria-label="Filter logs" placeholder="Filter by request ID, model, provider, path, or preview..." x-model="searchQuery">
+                    <input type="search" class="search-input" aria-label="Filter logs" placeholder="Search request ID, model, provider, path, or preview..." x-model="searchQuery" @input="scheduleFetch()">
                 </div>
 
-                <select class="period-select" aria-label="Status filter" style="height: 34px;" x-model="statusFilter">
+                <select class="period-select" aria-label="Status filter" style="height: 34px;" x-model="statusFilter" @change="fetchLogs()">
                     <option value="all">All statuses</option>
                     <option value="2xx">2xx Success</option>
                     <option value="499">499 Canceled</option>
@@ -62,11 +62,10 @@
             <!-- Summary Row -->
             <div class="logs-summary">
                 <div>
-                    Showing <strong style="color: var(--ink-primary);" x-text="filtered.length"></strong> of <strong style="color: var(--ink-primary);" x-text="logs.length"></strong> records
+                    Showing <strong style="color: var(--ink-primary);" x-text="logs.length"></strong> of <strong style="color: var(--ink-primary);" x-text="total"></strong> records
                     <span x-show="searchQuery || statusFilter !== 'all'">(filtered)</span>
-                    <span x-show="logs.length >= 1000" style="color: var(--ink-muted);">· limited to the most recent 1000</span>
                 </div>
-                <div>Click any row to inspect the full exchange</div>
+                <div>Click any row to inspect the full log entry</div>
             </div>
 
             <!-- Audit Logs Table -->
@@ -92,14 +91,14 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <template x-if="filtered.length === 0 && !loading">
+                            <template x-if="logs.length === 0 && !loading">
                                 <tr>
                                     <td colspan="6" style="text-align: center; color: var(--ink-muted); padding: 2.5rem;">
                                         No matching audit logs found
                                     </td>
                                 </tr>
                             </template>
-                            <template x-for="log in filtered" :key="log.id">
+                            <template x-for="log in logs" :key="log.id">
                                 <tr class="clickable" @click="showDetail(log.id)">
                                     <td class="tabular-nums" style="padding-right: 0.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                         <a :href="getPermalink(log.id)" @click.prevent.stop="showDetail(log.id)" class="step-log-link" style="color: var(--ink-primary);" x-text="formatDate(log.created_at)"></a>
@@ -125,6 +124,11 @@
                     </table>
                 </div>
             </div>
+
+            <div class="load-more" x-show="logs.length < total">
+                <span class="tabular-nums" x-text="`Showing ${logs.length} of ${total} records`"></span>
+                <button type="button" class="btn" @click="loadMoreLogs()" :disabled="loading">Load more</button>
+            </div>
         </div>
 
         <!-- FULL-PAGE DETAIL VIEW (No modal popup, opens cleanly in-page or in new tab) -->
@@ -137,7 +141,7 @@
                         </svg>
                         <span>All logs</span>
                     </button>
-                    <h1 class="stage-title" style="margin: 0;">Exchange detail</h1>
+                    <h1 class="stage-title" style="margin: 0;">Log detail</h1>
                     <span x-show="selectedLog" :class="statusBadgeClass(selectedLog?.status_code)" x-text="formatStatus(selectedLog?.status_code)"></span>
                     <span x-show="selectedLog" style="color: var(--ink-secondary); font-family: var(--font-mono); font-size: var(--text-sm);" x-text="selectedLog?.provider || 'default'"></span>
                 </div>
@@ -149,11 +153,12 @@
                     <button type="button" class="btn" @click="copyPermalink()">
                         <span x-text="copiedTarget === 'link' ? 'Copied link' : 'Copy link'"></span>
                     </button>
+                    <button type="button" class="btn" style="color: var(--status-err);" @click="deleteLog()">Delete</button>
                 </div>
             </div>
 
             <div x-show="detailLoading" style="text-align: center; padding: 3rem; color: var(--ink-muted);">
-                Loading exchange detail...
+                Loading log detail...
             </div>
 
             <div class="panel" x-show="!detailLoading && selectedLog">
@@ -355,7 +360,7 @@
             return {
                 days: 14,
                 logs: [],
-                filtered: [],
+                total: 0,
                 loading: false,
                 error: '',
                 searchQuery: '',
@@ -372,6 +377,7 @@
                 visibleReqMessages: 30,
                 _rawCacheKey: '',
                 _rawCacheVal: '',
+                _searchTimer: null,
 
                 // Parsed representations
                 parsedRequest: { messages: [], paramsList: [], prompt: null, rawText: '' },
@@ -398,9 +404,6 @@
                     } else {
                         this.fetchLogs();
                     }
-
-                    this.$watch('searchQuery', () => this.applyFilters());
-                    this.$watch('statusFilter', () => this.applyFilters());
 
                     // Handle Browser Back / Forward buttons
                     window.addEventListener('popstate', (e) => {
@@ -432,13 +435,25 @@
                     this.copyText(url, 'link');
                 },
 
+                logsQueryParams(offset) {
+                    const params = new URLSearchParams({
+                        days: this.days,
+                        limit: 100,
+                        offset: offset,
+                    });
+                    const q = this.searchQuery.trim();
+                    if (q) params.set('q', q);
+                    if (this.statusFilter !== 'all') params.set('status', this.statusFilter);
+                    return params.toString();
+                },
+
                 fetchLogs() {
                     this.loading = true;
-                    fetchJSON('/__report/logs?days=' + this.days)
-                        .then(data => {
-                            this.logs = data || [];
+                    fetchJSON('/__report/logs?' + this.logsQueryParams(0))
+                        .then(page => {
+                            this.logs = page.entries || [];
+                            this.total = page.total || 0;
                             this.error = '';
-                            this.applyFilters();
                         })
                         .catch(err => {
                             this.error = 'Failed to load audit logs: ' + err.message;
@@ -448,33 +463,39 @@
                         });
                 },
 
-                applyFilters() {
-                    let list = this.logs;
-                    
-                    // Filter by Status
-                    if (this.statusFilter === '2xx') {
-                        list = list.filter(l => l.status_code >= 200 && l.status_code < 300);
-                    } else if (this.statusFilter === '499') {
-                        list = list.filter(l => l.status_code === 499);
-                    } else if (this.statusFilter === '4xx') {
-                        list = list.filter(l => l.status_code >= 400 && l.status_code < 500 && l.status_code !== 499);
-                    } else if (this.statusFilter === '5xx') {
-                        list = list.filter(l => l.status_code >= 500);
-                    }
-
-                    // Filter by Search Query
-                    if (this.searchQuery && this.searchQuery.trim() !== '') {
-                        const q = this.searchQuery.toLowerCase().trim();
-                        list = list.filter(l => {
-                            return (l.id && l.id.toLowerCase().includes(q)) ||
-                                   (l.model && l.model.toLowerCase().includes(q)) ||
-                                   (l.provider && l.provider.toLowerCase().includes(q)) ||
-                                   (l.path && l.path.toLowerCase().includes(q)) ||
-                                   (l.request_preview && l.request_preview.toLowerCase().includes(q));
+                loadMoreLogs() {
+                    this.loading = true;
+                    fetchJSON('/__report/logs?' + this.logsQueryParams(this.logs.length))
+                        .then(page => {
+                            this.logs = this.logs.concat(page.entries || []);
+                            this.total = page.total || 0;
+                        })
+                        .catch(err => {
+                            this.error = 'Failed to load more logs: ' + err.message;
+                        })
+                        .finally(() => {
+                            this.loading = false;
                         });
-                    }
+                },
 
-                    this.filtered = list;
+                scheduleFetch() {
+                    clearTimeout(this._searchTimer);
+                    this._searchTimer = setTimeout(() => this.fetchLogs(), 300);
+                },
+
+                async deleteLog() {
+                    if (!this.selectedLog) return;
+                    if (!confirm('Delete this log entry? This cannot be undone.')) return;
+                    const id = this.selectedLog.id;
+                    try {
+                        const res = await fetch('/__report/log?id=' + encodeURIComponent(id), { method: 'DELETE' });
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        this.logs = this.logs.filter(l => l.id !== id);
+                        this.total = Math.max(0, this.total - 1);
+                        this.closeDetail();
+                    } catch (err) {
+                        this.error = 'Failed to delete log: ' + err.message;
+                    }
                 },
 
                 showDetail(id, pushState = true) {

@@ -333,10 +333,11 @@ func TestAnthropicProxyEndToEnd(t *testing.T) {
 	}
 
 	// 3. Check usage logged in storage
-	logs, err := storage.RequestLogs(1, 10)
+	page, err := storage.RequestLogs(1, 10, 0, "", "")
 	if err != nil {
 		t.Fatalf("RequestLogs failed: %v", err)
 	}
+	logs := page.Entries
 	if len(logs) == 0 {
 		t.Fatal("expected request logs in storage")
 	}
@@ -392,20 +393,8 @@ func TestCapabilityRoutingAndFailover(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	// 1. Explicitly routing an Anthropic request to OpenAI provider -> 400 Bad Request
+	// 1. /messages automatically routes to claude (the only provider with anthropic-messages)
 	body := `{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/provider/openai/messages", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 Bad Request for mismatched capability, got %d", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "does not support capability") {
-		t.Errorf("error message missing capability details: %s", rec.Body.String())
-	}
-
-	// 2. Unpinned /messages automatically routes to claude (the only provider with anthropic-messages)
 	req2 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
@@ -417,7 +406,7 @@ func TestCapabilityRoutingAndFailover(t *testing.T) {
 		t.Errorf("expected response from claude provider, got: %s", rec2.Body.String())
 	}
 
-	// 3. Unpinned /chat/completions automatically routes to openai (the only provider with openai-completions)
+	// 2. /chat/completions automatically routes to openai (the only provider with openai-completions)
 	req3 := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[]}`))
 	rec3 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec3, req3)
@@ -515,7 +504,7 @@ func TestAnthropicStreamingProxyEndToEnd(t *testing.T) {
 	}
 }
 
-func TestExplicitProviderCacheHitWithoutCapability(t *testing.T) {
+func TestCacheReplaySurvivesOriginalProviderOutage(t *testing.T) {
 	var claudeRequests int32
 	serverClaude := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&claudeRequests, 1)
@@ -598,10 +587,10 @@ func TestExplicitProviderCacheHitWithoutCapability(t *testing.T) {
 	// Wait for worker goroutine to commit exchange transaction into SQLite
 	waitForRequestLogs(t, storage, 1)
 
-	// 2. Request explicitly targeting 'openai' (/provider/openai/messages) with identical body.
-	// Even though 'openai' does NOT support anthropic-messages, provider-agnostic cache MUST
-	// return 200 OK with X-Cache: HIT and consume 0 upstream tokens.
-	req2 := httptest.NewRequest(http.MethodPost, "/provider/openai/messages", strings.NewReader(body))
+	// 2. The original provider goes down. An identical request MUST still be replayed
+	// from the provider-agnostic cache: 200 OK, X-Cache: HIT, zero upstream calls.
+	serverClaude.Close()
+	req2 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
 
@@ -618,17 +607,15 @@ func TestExplicitProviderCacheHitWithoutCapability(t *testing.T) {
 		t.Errorf("openaiRequests = %d, want 0 (cache hit must not reach upstream)", openaiRequests)
 	}
 
-	// 3. Cache miss on mismatched provider capability MUST return 400 Bad Request
+	// 3. A different body is a cache miss; with claude down and no other
+	// anthropic-capable target, the gateway returns 502 with the transport cause.
 	missBody := `{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"different-prompt"}]}`
-	req3 := httptest.NewRequest(http.MethodPost, "/provider/openai/messages", strings.NewReader(missBody))
+	req3 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(missBody))
 	rec3 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec3, req3)
 
-	if rec3.Code != http.StatusBadRequest {
-		t.Fatalf("req3 want 400 Bad Request on capability mismatch on cache miss, got %d", rec3.Code)
-	}
-	if !strings.Contains(rec3.Body.String(), "does not support capability") {
-		t.Errorf("req3 error message missing capability mismatch info: %s", rec3.Body.String())
+	if rec3.Code != http.StatusBadGateway {
+		t.Fatalf("req3 want 502 Bad Gateway with the original provider down, got %d", rec3.Code)
 	}
 }
 
@@ -660,7 +647,7 @@ func TestAnthropicPassthroughHeaderInjection(t *testing.T) {
 	}
 
 	// 1. Passthrough with custom anthropic-version
-	req1 := httptest.NewRequest(http.MethodGet, "/provider/claude/models", nil)
+	req1 := httptest.NewRequest(http.MethodGet, "/v1/messages/count_tokens", nil)
 	req1.Header.Set("Authorization", "Bearer client-secret")
 	req1.Header.Set("anthropic-version", "2024-05-01")
 	rec1 := httptest.NewRecorder()
@@ -680,7 +667,7 @@ func TestAnthropicPassthroughHeaderInjection(t *testing.T) {
 	}
 
 	// 2. Passthrough without anthropic-version -> defaults to 2023-06-01
-	req2 := httptest.NewRequest(http.MethodGet, "/provider/claude/models", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/messages/count_tokens", nil)
 	req2.Header.Set("Authorization", "Bearer client-secret")
 	rec2 := httptest.NewRecorder()
 
@@ -811,7 +798,7 @@ func TestDualCapabilityPassthroughAuth(t *testing.T) {
 	}
 
 	// 1. Anthropic passthrough path -> must strip Authorization and set x-api-key + anthropic-version
-	req1 := httptest.NewRequest(http.MethodPost, "/provider/openrouter/v1/messages/count_tokens", strings.NewReader(`{}`))
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
 	req1.Header.Set("Authorization", "Bearer client-secret")
 	rec1 := httptest.NewRecorder()
 
@@ -833,7 +820,7 @@ func TestDualCapabilityPassthroughAuth(t *testing.T) {
 	}
 
 	// 2. Non-Anthropic general passthrough path -> injects Bearer auth and x-api-key
-	req2 := httptest.NewRequest(http.MethodGet, "/provider/openrouter/v1/models", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req2.Header.Set("Authorization", "Bearer client-secret")
 	rec2 := httptest.NewRecorder()
 
@@ -876,7 +863,7 @@ func TestTransparentPassthroughWhenNoAPIKey(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/provider/direct/v1/models", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer client-supplied-token")
 	req.Header.Set("x-api-key", "client-supplied-ant-key")
 	rec := httptest.NewRecorder()

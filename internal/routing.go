@@ -479,21 +479,6 @@ func (r *modelRouter) resolveCandidates(capName, requestedModel string) ([]route
 	return candidates, http.StatusOK, nil
 }
 
-// resolveExplicitModelOverride checks whether the matched model route specifies
-// a model rewrite for an explicitly pinned provider (/provider/<name>/...).
-func (r *modelRouter) resolveExplicitModelOverride(providerName, requestedModel string) string {
-	route, captures, ok := r.match(requestedModel)
-	if !ok {
-		return ""
-	}
-	for _, t := range route.targets {
-		if t.provider.Name == providerName {
-			return resolveTargetModel(t.segments, requestedModel, captures)
-		}
-	}
-	return ""
-}
-
 // RouteSimulation describes how the gateway would route a request without
 // sending any upstream traffic.
 type RouteSimulation struct {
@@ -501,10 +486,8 @@ type RouteSimulation struct {
 	Path            string                 `json:"path"`
 	EffectivePath   string                 `json:"effective_path"`
 	Capability      string                 `json:"capability"`
-	Explicit        bool                   `json:"explicit"`
-	PinnedProvider  string                 `json:"pinned_provider,omitempty"`
 	Matched         bool                   `json:"matched"`
-	MatchType       string                 `json:"match_type"` // "exact", "wildcard", "catch-all", "explicit", "none"
+	MatchType       string                 `json:"match_type"` // "exact", "wildcard", "catch-all", "none"
 	MatchedPattern  string                 `json:"matched_pattern,omitempty"`
 	Captures        map[string]string      `json:"captures,omitempty"`
 	FailoverEnabled bool                   `json:"failover_enabled"`
@@ -521,7 +504,7 @@ type RouteSimulatedTarget struct {
 	Rewritten      bool    `json:"rewritten"`
 	Weight         int     `json:"weight"`
 	PrimaryChance  float64 `json:"primary_chance"` // 0..100 percentage among positive-weight eligible targets
-	Role           string  `json:"role"`           // "primary", "standby", "skipped", "pinned"
+	Role           string  `json:"role"`           // "primary", "standby", "skipped"
 	SkipReason     string  `json:"skip_reason,omitempty"`
 }
 
@@ -541,63 +524,15 @@ func (g *Gateway) SimulateRoute(path, requestedModel string) RouteSimulation {
 		MatchType:      "none",
 	}
 
-	provider, effectivePath, explicit, err := g.resolveProvider(path)
-	sim.EffectivePath = effectivePath
-	sim.Explicit = explicit
-	if err != nil {
-		sim.StatusCode = http.StatusBadRequest
-		sim.Error = err.Error()
-		return sim
-	}
+	sim.EffectivePath = path
 
 	capName := CapOpenAICompletions
-	if proto := findProtocol(effectivePath); proto != nil {
+	if proto := findProtocol(path); proto != nil {
 		capName = proto.Name()
-	} else if isAnthropicPath(effectivePath) {
+	} else if isAnthropicPath(path) {
 		capName = CapAnthropicMessages
 	}
 	sim.Capability = capName
-
-	if explicit {
-		sim.PinnedProvider = provider.Name
-		sim.MatchType = "explicit"
-		sim.FailoverEnabled = false
-
-		var matchedPattern, template, override string
-		var captures map[string]string
-		if requestedModel != "" {
-			if route, caps, ok := g.router.match(requestedModel); ok {
-				matchedPattern = route.pattern
-				if len(caps) > 0 {
-					captures = buildCaptureMap(caps)
-				}
-				for _, t := range route.targets {
-					if t.provider.Name == provider.Name {
-						template = t.model
-						override = resolveTargetModel(t.segments, requestedModel, caps)
-						break
-					}
-				}
-			}
-		}
-
-		sim.MatchedPattern = matchedPattern
-		sim.Captures = captures
-		sim.Matched = true
-		sim.StatusCode = http.StatusOK
-		effectiveModel := cmp.Or(override, requestedModel)
-		sim.Targets = []RouteSimulatedTarget{{
-			Provider:       provider.Name,
-			BaseURL:        provider.BaseURL,
-			Template:       template,
-			EffectiveModel: effectiveModel,
-			Rewritten:      override != "" && override != requestedModel,
-			Weight:         1,
-			PrimaryChance:  100,
-			Role:           "pinned",
-		}}
-		return sim
-	}
 
 	if requestedModel == "" {
 		sim.StatusCode = http.StatusBadRequest

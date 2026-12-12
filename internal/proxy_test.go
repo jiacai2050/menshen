@@ -544,220 +544,29 @@ func TestProviderUsageReports(t *testing.T) {
 	}
 }
 
-func TestResolveProvider(t *testing.T) {
-	cfg := Config{
-		Providers: map[string]ProviderConfig{
-			"primary":  {Name: "primary", BaseURL: "https://primary.example"},
-			"disabled": {Name: "disabled", BaseURL: "https://disabled.example"},
-		},
-		ModelRoutes: map[string][]ModelTarget{
-			"*": {{Provider: "primary"}},
-		},
-	}
-	gateway, err := NewGateway(cfg, nil)
-	if err != nil {
-		t.Fatalf("NewGateway() error = %v", err)
-	}
-
-	// 1. Unspecified: leaves path alone and explicit=false (deferred to capability-based picking)
-	req := httptest.NewRequest(http.MethodPost, "/chat/completions", nil)
-	p, path, explicit, err := gateway.resolveProvider(req.URL.Path)
-	if err != nil || explicit || path != "/chat/completions" {
-		t.Fatalf("resolveProvider() = (%+v, %q, %v, %v), want explicit=false, path=/chat/completions", p, path, explicit, err)
-	}
-
-	// 2. Explicit active provider via /provider/ prefix
-	req = httptest.NewRequest(http.MethodPost, "/provider/primary/chat/completions", nil)
-	p, path, explicit, err = gateway.resolveProvider(req.URL.Path)
-	if err != nil || !explicit || p.Name != "primary" || path != "/chat/completions" {
-		t.Fatalf("resolveProvider() = (%+v, %q, %v, %v), want primary, explicit=true, path=/chat/completions", p, path, explicit, err)
-	}
-
-	// 3. Explicit unrouted provider via /provider/ prefix
-	req = httptest.NewRequest(http.MethodPost, "/provider/disabled/chat/completions", nil)
-	p, path, explicit, err = gateway.resolveProvider(req.URL.Path)
-	if err != nil || !explicit || p.Name != "disabled" || path != "/chat/completions" {
-		t.Fatalf("resolveProvider() = (%+v, %q, %v, %v), want disabled, explicit=true, path=/chat/completions", p, path, explicit, err)
-	}
-
-	// 4. Non-existent provider via /provider/ prefix
-	req = httptest.NewRequest(http.MethodPost, "/provider/nonexistent/chat/completions", nil)
-	_, _, _, err = gateway.resolveProvider(req.URL.Path)
-	if err == nil || !strings.Contains(err.Error(), `"nonexistent"`) {
-		t.Fatalf("resolveProvider() error = %v, want unknown provider error", err)
-	}
-
-	// 5. Bare /provider/<name> without trailing path targets the upstream root
-	req = httptest.NewRequest(http.MethodGet, "/provider/primary", nil)
-	p, path, explicit, err = gateway.resolveProvider(req.URL.Path)
-	if err != nil || !explicit || p.Name != "primary" || path != "/" {
-		t.Fatalf("resolveProvider() = (%+v, %q, %v, %v), want primary, explicit=true, path=/", p, path, explicit, err)
-	}
-
-	// 6. Trailing slash is preserved so nested upstream paths survive
-	req = httptest.NewRequest(http.MethodPost, "/provider/primary/v1/chat/completions", nil)
-	p, path, explicit, err = gateway.resolveProvider(req.URL.Path)
-	if err != nil || !explicit || p.Name != "primary" || path != "/v1/chat/completions" {
-		t.Fatalf("resolveProvider() = (%+v, %q, %v, %v), want primary, explicit=true, path=/v1/chat/completions", p, path, explicit, err)
-	}
-
-	// 7. Missing provider name is rejected instead of falling back to random routing
-	for _, badPath := range []string{"/provider", "/provider/", "/provider//chat/completions"} {
-		_, _, _, err = gateway.resolveProvider(badPath)
-		if err == nil || !strings.Contains(err.Error(), "missing provider name") {
-			t.Fatalf("resolveProvider(%q) error = %v, want missing provider name", badPath, err)
-		}
-	}
-
-	// 8. resolveProvider does not touch the request
-	req = httptest.NewRequest(http.MethodPost, "/provider/primary/chat/completions", nil)
-	if _, _, _, err := gateway.resolveProvider(req.URL.Path); err != nil {
-		t.Fatalf("resolveProvider() error = %v", err)
-	}
-	if req.URL.Path != "/provider/primary/chat/completions" {
-		t.Fatalf("req.URL.Path = %q, want the request to be left untouched", req.URL.Path)
-	}
-}
-
-func TestServeAPIHTTPWithProviderPathPrefix(t *testing.T) {
-	var receivedByA, receivedByB bool
-	var querySeenByB, pathSeenByB string
-
-	serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedByA = true
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"response A"}}]}`)
-	}))
-	defer serverA.Close()
-
-	serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedByB = true
-		pathSeenByB = r.URL.Path
-		querySeenByB = r.URL.RawQuery
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"response B"}}]}`)
-	}))
-	defer serverB.Close()
-
-	dbPath := filepath.Join(t.TempDir(), "test.db")
-	storage, err := OpenStorage(StorageConfig{Path: dbPath})
-	if err != nil {
-		t.Fatalf("OpenStorage() error = %v", err)
-	}
-	defer storage.Close()
-
-	cfg := Config{
-		Providers: map[string]ProviderConfig{
-			"provA": {Name: "provA", BaseURL: serverA.URL},
-			"provB": {Name: "provB", BaseURL: serverB.URL},
-		},
-		ModelRoutes: map[string][]ModelTarget{
-			"*": {
-				{Provider: "provA", Weight: Weight(100)},
-				{Provider: "provB", Weight: Weight(1)},
-			},
-		},
-		Storage: StorageConfig{Path: dbPath},
-	}
-	gateway, err := NewGateway(cfg, storage)
-	if err != nil {
-		t.Fatalf("NewGateway() error = %v", err)
-	}
-
-	// 1. Explicitly request provB via /provider/provB path prefix
-	body := `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/provider/provB/chat/completions?custom=yes", strings.NewReader(body))
-	rec := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status code = %d, want 200", rec.Code)
-	}
-	if receivedByA || !receivedByB {
-		t.Fatalf("expected request routed to provB only (A=%v, B=%v)", receivedByA, receivedByB)
-	}
-	if pathSeenByB != "/chat/completions" {
-		t.Fatalf("pathSeenByB = %q, want '/chat/completions' with /provider/provB stripped", pathSeenByB)
-	}
-	if querySeenByB != "custom=yes" {
-		t.Fatalf("querySeenByB = %q, want 'custom=yes' preserved", querySeenByB)
-	}
-
-	// 2. Request nonexistent provider returns 400
-	req = httptest.NewRequest(http.MethodPost, "/provider/invalid/chat/completions", strings.NewReader(body))
-	rec = httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status code = %d, want 400 Bad Request", rec.Code)
-	}
-
-	// 3. Missing provider name returns 400 instead of routing by weight
-	receivedByA, receivedByB = false, false
-	for _, missingNamePath := range []string{"/provider", "/provider/", "/provider//chat/completions"} {
-		req = httptest.NewRequest(http.MethodPost, missingNamePath, strings.NewReader(body))
-		rec = httptest.NewRecorder()
-		gateway.ServeAPIHTTP(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status code for %q = %d, want 400 Bad Request", missingNamePath, rec.Code)
-		}
-	}
-	if receivedByA || receivedByB {
-		t.Fatalf("missing provider name must not reach a provider (A=%v, B=%v)", receivedByA, receivedByB)
-	}
-
-	// 4. Explicit provider does not failover when it errors
-	serverErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "provErr 500 error", http.StatusInternalServerError)
-	}))
-	defer serverErr.Close()
-
-	cfg.Providers["provErr"] = ProviderConfig{Name: "provErr", BaseURL: serverErr.URL}
-	gatewayWithErr, err := NewGateway(cfg, storage)
-	if err != nil {
-		t.Fatalf("NewGateway() error = %v", err)
-	}
-
-	receivedByA = false
-	req = httptest.NewRequest(http.MethodPost, "/provider/provErr/chat/completions", strings.NewReader(body))
-	rec = httptest.NewRecorder()
-	gatewayWithErr.ServeAPIHTTP(rec, req)
-
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status code = %d, want 500 from provErr without failover", rec.Code)
-	}
-	if receivedByA {
-		t.Fatal("should not failover to provA when provider was explicitly requested")
-	}
-}
-
-func TestProxyPassthroughWithProviderPathPrefix(t *testing.T) {
-	var requestedURL string
+func TestProviderPrefixPathsArePassthrough(t *testing.T) {
+	var gotPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestedURL = r.URL.String()
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, `{"data":[]}`)
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	defer server.Close()
 
-	cfg := Config{
-		Providers: map[string]ProviderConfig{
-			"upstream": {Name: "upstream", BaseURL: server.URL},
-		},
-	}
-	gateway, err := NewGateway(cfg, nil)
+	gateway, err := NewGateway(Config{
+		Providers: map[string]ProviderConfig{"primary": {Name: "primary", BaseURL: server.URL}},
+	}, nil)
 	if err != nil {
 		t.Fatalf("NewGateway() error = %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/provider/upstream/models?extra=1", nil)
 	rec := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec, req)
-
+	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/custom", strings.NewReader(`{"probe":1}`)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status code = %d, want 200", rec.Code)
+		t.Fatalf("status = %d, want 200 (transparent passthrough)", rec.Code)
 	}
-	if requestedURL != "/models?extra=1" {
-		t.Fatalf("upstream received URL = %q, want '/models?extra=1'", requestedURL)
+	if gotPath != "/v1/custom" {
+		t.Fatalf("upstream path = %q, want unchanged (no prefix stripping)", gotPath)
 	}
 }
 
@@ -939,10 +748,11 @@ func TestRequestLogsMessagesCount(t *testing.T) {
 		nil,
 	)
 
-	logs, err := storage.RequestLogs(1, 10)
+	page, err := storage.RequestLogs(1, 10, 0, "", "")
 	if err != nil {
 		t.Fatalf("RequestLogs() error = %v", err)
 	}
+	logs := page.Entries
 
 	byID := make(map[string]LogEntry)
 	for _, l := range logs {
@@ -1270,10 +1080,11 @@ func TestV1ChatCompletionsAuditingAndRouting(t *testing.T) {
 		t.Errorf("total tokens = %d, want 40", summary.TotalTokens)
 	}
 
-	logs, err := storage.RequestLogs(1, 10)
-	if err != nil || len(logs) == 0 {
-		t.Fatalf("expected request logs, got err=%v len=%d", err, len(logs))
+	page, err := storage.RequestLogs(1, 10, 0, "", "")
+	if err != nil || len(page.Entries) == 0 {
+		t.Fatalf("expected request logs, got err=%v len=%d", err, len(page.Entries))
 	}
+	logs := page.Entries
 	if logs[0].Path != "/v1/chat/completions" {
 		t.Errorf("logged path = %q, want /v1/chat/completions", logs[0].Path)
 	}
@@ -1688,9 +1499,9 @@ func waitForRequestLogs(t testing.TB, storage *Storage, minCount int) []LogEntry
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		logs, err := storage.RequestLogs(1, 100)
-		if err == nil && len(logs) >= minCount {
-			return logs
+		page, err := storage.RequestLogs(1, 100, 0, "", "")
+		if err == nil && len(page.Entries) >= minCount {
+			return page.Entries
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -1850,22 +1661,7 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 		t.Fatalf("standby failover model rewrite = %v, want [deepseek/deepseek-chat]", openrouterModels)
 	}
 
-	// 5. Explicit /provider/<name> reuses target's model rewrite when defined, and passes through untouched otherwise
-	openrouterModels = nil
-	if rec := send("/provider/openrouter/v1/chat/completions", "coding"); rec.Code != http.StatusOK {
-		t.Fatalf("explicit openrouter coding status = %d", rec.Code)
-	}
-	if strings.Join(openrouterModels, ",") != "deepseek/deepseek-chat" {
-		t.Fatalf("explicit provider rewrite = %v, want [deepseek/deepseek-chat]", openrouterModels)
-	}
-	if rec := send("/provider/openai/v1/chat/completions", "unlisted-custom-model"); rec.Code != http.StatusOK {
-		t.Fatalf("explicit openai unlisted status = %d", rec.Code)
-	}
-	if strings.Join(openaiModels, ",") != "unlisted-custom-model" {
-		t.Fatalf("explicit provider passthrough model = %v, want [unlisted-custom-model]", openaiModels)
-	}
-
-	// 6. Unpinned request for unconfigured model (without "*" catch-all) returns 400 Bad Request
+	// 5. Request for unconfigured model (without "*" catch-all) returns 400 Bad Request
 	recUnknown := send("/v1/chat/completions", "unconfigured-model")
 	if recUnknown.Code != http.StatusBadRequest || !strings.Contains(recUnknown.Body.String(), `no route configured for model "unconfigured-model"`) {
 		t.Fatalf("unconfigured model: code=%d body=%q, want 400", recUnknown.Code, recUnknown.Body.String())
@@ -2116,14 +1912,6 @@ func TestDashboardRouteTesterPageAndReport(t *testing.T) {
 		t.Fatalf("unexpected missing sim: %+v", simMissing)
 	}
 
-	// 6. Explicit pinned provider disables failover and applies route model rewrite
-	simPinned := query("model=coding&path=/v1/chat/completions&provider=openrouter")
-	if !simPinned.Matched || !simPinned.Explicit || simPinned.FailoverEnabled || simPinned.MatchType != "explicit" {
-		t.Fatalf("unexpected pinned sim: %+v", simPinned)
-	}
-	if len(simPinned.Targets) != 1 || simPinned.Targets[0].Provider != "openrouter" || simPinned.Targets[0].EffectiveModel != "openai/gpt-4o" {
-		t.Fatalf("unexpected pinned targets: %+v", simPinned.Targets)
-	}
 }
 
 func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
@@ -2163,6 +1951,10 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 			"cached-model": {
 				{Provider: "secondary", Weight: Weight(1)},
 			},
+			// Catch-all keeps the passthrough pool deterministic (primary only).
+			"*": {
+				{Provider: "primary", Weight: Weight(1)},
+			},
 		},
 		Cache: CacheConfig{Enable: true, MaxBodyBytes: 1 << 20},
 	}, storage)
@@ -2199,9 +1991,9 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 		t.Fatalf("cache hit: code=%d X-Cache=%q", recHit.Code, recHit.Header().Get("X-Cache"))
 	}
 
-	// 3. Passthrough request (pinned to primary so response is deterministic)
+	// 3. Passthrough request (non-protocol path)
 	rec3 := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec3, httptest.NewRequest(http.MethodPost, "/provider/primary/v1/custom", strings.NewReader(`{"probe":"raw-passthrough"}`)))
+	gateway.ServeAPIHTTP(rec3, httptest.NewRequest(http.MethodPost, "/v1/custom", strings.NewReader(`{"probe":"raw-passthrough"}`)))
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("passthrough status = %d, want 200", rec3.Code)
 	}

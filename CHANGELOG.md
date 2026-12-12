@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## v1.6.0 (2026-12-12)
+
+### Breaking Changes
+
+- **Config format overhaul.** Migration map from v1.5.x:
+  - Routing: `providers[].model` / `providers[].weight` are replaced by `[model_routes]` (pattern → targets with `provider`, `model`, `weight`). Required with multiple providers; a single provider auto-routes `"*"`.
+  - `[web] listen` → top-level `dashboard_listen`.
+  - `[upstream]` removed: `timeout` moves to each `[providers.<name>]`; `max_idle_conns_per_host` is gone (fixed at 8).
+  - `[failover]` removed: failover is always enabled.
+  - `[logging]` removed: request/response bodies are always persisted; `verbose` controls payload logging to stdout.
+  - `[storage.sqlite] path` → `[storage] path`.
+- **Duration and size fields now require unit strings.** `providers.<name>.timeout` and `cache.max_age` accept Go duration strings only (`"300s"`, `"5m"`, `"1h30m"`); `cache.max_body_bytes` accepts size strings only (`"5MB"`, `"512KB"`), case-insensitive and 1024-based. Plain integers are rejected at load time with a hint.
+- **`/provider/<name>` pinning removed.** Such paths are now transparent passthrough (forwarded unchanged). The route-test `provider` query parameter and the Route Tester pin selector are gone.
+
+### Added
+
+- **Model routing (`[model_routes]`)**: exact keys beat wildcards, wildcards rank by literal character count, `"*"` is the catch-all (omit it for an allowlist). Target `model` templates support `$0` (full model) and `$1`/`${N}` wildcard captures, validated at startup. Positive weights split traffic; `weight = 0` targets are failover-only cold standby.
+- **Sessions**: coding-agent conversations are grouped automatically via a 4-tier prefix hash chain (survives restarts, multi-day pauses, model switches, and context compactions). New session workspace UI with deduplicated timelines, permalinks, and Markdown/JSON export. Existing databases are backfilled on startup.
+- **Dashboard**: Route Tester page (`/routes`, `GET /__report/route-test`) for dry-running routing decisions; effective config viewer (`/config`) with masked secrets and copyable TOML; server-side log search, status-class filter, and pagination (`q`, `status`, `limit`, `offset`, total count); deletion of single log entries and whole sessions (`DELETE /__report/log`, `DELETE /__report/session-detail`) with cascade cleanup; Overview auto-refresh (30s) and time-window URL sync.
+- **Documentation**: mdBook documentation site under `docs/src` and a redesigned landing page. Config templates moved to `docs/configs`; release archives still ship them under `configs/`.
+
+### Changed
+
+- Dashboard robustness and polish: inline error banners replace silent failures and `alert()`; clipboard copy works over plain-HTTP LAN (execCommand fallback); size/duration display unified (1024-based units, human-readable TTL); shared nav/footer partials and common JS helpers across pages; Chart.js deferred; unused Pico CSS removed (binary −83 KB); tab buttons expose `aria-selected`.
+- Report API `days` parameter is clamped to 1–365 (invalid or larger values fall back to 14).
+- `GET /__report/logs` now returns a page object `{entries, total}` instead of a bare array.
+
+### Fixed
+
+- Sessions: corrected prefix-hash matching and startup backfill of legacy requests.
+
 ## v1.5.0 (2026-10-23)
 
 ### Breaking Changes

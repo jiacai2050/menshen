@@ -23,8 +23,6 @@ import (
 
 const (
 	authHeaderName          = "Authorization"
-	providerPathPrefix      = "/provider/"
-	providerPathRoot        = "/provider"
 	reportModelsPath        = "/__report/models"
 	reportProvidersPath     = "/__report/providers"
 	reportSummaryPath       = "/__report/summary"
@@ -133,42 +131,6 @@ func (g *Gateway) clientForProvider(provider ProviderConfig) *http.Client {
 	return g.clients[provider.Name]
 }
 
-// resolveProvider checks whether the request pins a provider explicitly via the
-// "/provider/<provider>/" URL prefix and computes the upstream path.
-//
-// If path starts with "/provider/<provider>/", the named provider is returned
-// with explicit=true (disabling failover) and the "/provider/<provider>" prefix
-// stripped. Otherwise an empty ProviderConfig is returned with path unchanged,
-// leaving target selection to the model router. The request itself is never
-// modified, so resolveProvider stays idempotent and callers decide when to
-// apply the rewritten path.
-func (g *Gateway) resolveProvider(path string) (ProviderConfig, string, bool, error) {
-	if path == providerPathRoot {
-		return ProviderConfig{}, path, false, fmt.Errorf("missing provider name: use %s<name>/...", providerPathPrefix)
-	}
-	if !strings.HasPrefix(path, providerPathPrefix) {
-		return ProviderConfig{}, path, false, nil
-	}
-
-	provName, remainingPath, found := strings.Cut(path[len(providerPathPrefix):], "/")
-	if provName == "" {
-		return ProviderConfig{}, path, false, fmt.Errorf("missing provider name: use %s<name>/...", providerPathPrefix)
-	}
-	if !found {
-		// Bare "/provider/<name>" targets the upstream root.
-		remainingPath = "/"
-	} else {
-		remainingPath = "/" + remainingPath
-	}
-
-	provider, ok := g.cfg.Providers[provName]
-	if !ok {
-		return ProviderConfig{}, path, false, fmt.Errorf("unknown provider %q", provName)
-	}
-
-	return provider, remainingPath, true, nil
-}
-
 // shouldFailover returns true if the upstream response indicates we should
 // try the next provider: network errors, HTTP 5xx, or select 4xx codes
 // where a different provider may succeed.
@@ -250,12 +212,20 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			g.handleLogsReport(w, r)
 			return
 		case reportLogDetailPath:
+			if r.Method == http.MethodDelete {
+				g.handleLogDeleteReport(w, r)
+				return
+			}
 			g.handleLogDetailReport(w, r)
 			return
 		case reportSessionsPath:
 			g.handleSessionsReport(w, r)
 			return
 		case reportSessionDetailPath:
+			if r.Method == http.MethodDelete {
+				g.handleSessionDeleteReport(w, r)
+				return
+			}
 			g.handleSessionDetailReport(w, r)
 			return
 		case reportConfigPath:
@@ -285,24 +255,9 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	provider, path, explicit, err := g.resolveProvider(r.URL.Path)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if path != r.URL.Path {
-		// The provider prefix was stripped, so the raw (escaped) path no longer
-		// encodes r.URL.Path and has to be dropped.
-		r.URL.Path = path
-		r.URL.RawPath = ""
-	}
-
 	proto := findProtocol(r.URL.Path)
 	if proto == nil {
-		if !explicit {
-			provider = g.router.pickPassthroughProvider(r.URL.Path)
-		}
-		g.proxyPassthrough(w, r, provider)
+		g.proxyPassthrough(w, r, g.router.pickPassthroughProvider(r.URL.Path))
 		return
 	}
 
@@ -320,21 +275,12 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		requestedModel, _ = fields.values["model"].(string)
 	}
 
-	var candidates []routeCandidate
-	if explicit {
-		candidates = []routeCandidate{{
-			provider:      provider,
-			modelOverride: g.router.resolveExplicitModelOverride(provider.Name, requestedModel),
-		}}
-	} else {
-		var status int
-		candidates, status, err = g.router.resolveCandidates(proto.Name(), requestedModel)
-		if err != nil {
-			http.Error(w, err.Error(), status)
-			return
-		}
-		provider = candidates[0].provider
+	candidates, status, err := g.router.resolveCandidates(proto.Name(), requestedModel)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
 	}
+	provider := candidates[0].provider
 
 	meta, err := prepareProtocolBody(proto, r.URL.Path, requestBody, fields, fieldsOK, candidates[0].modelOverride, g.cfg.Cache.Enable)
 	if err != nil {
@@ -366,20 +312,12 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Cache missed: validate capability for explicitly selected provider
-	if explicit {
-		if !provider.HasCapability(proto.Name()) {
-			http.Error(w, fmt.Sprintf("provider %q does not support capability %q", provider.Name, proto.Name()), http.StatusBadRequest)
-			return
-		}
-	}
-
 	if meta.Stream {
 		g.proxyStream(w, r, requestBody, fields, fieldsOK, meta, &requestLog, candidates, proto)
 		return
 	}
 
-	// Non-stream: try primary target, failover to remaining targets on failure (when unpinned)
+	// Non-stream: try primary target, failover to remaining targets on failure
 	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, &requestLog, candidates, meta, proto)
 	if resp == nil {
 		g.respondBadGateway(w, r, requestLog, err)
@@ -625,8 +563,26 @@ func (g *Gateway) handleDailyReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleLogsReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	days := g.getDays(r)
-	logs, err := g.storage.RequestLogs(days, 1000)
+	limit := parsePositiveIntQuery(r, "limit", 100, 1000)
+	offset := parseNonNegativeIntQuery(r, "offset", 0)
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	status := r.URL.Query().Get("status")
+	switch status {
+	case "", "all", "2xx", "4xx", "5xx", "499":
+	default:
+		http.Error(w, "invalid status filter", http.StatusBadRequest)
+		return
+	}
+	if status == "all" {
+		status = ""
+	}
+
+	page, err := g.storage.RequestLogs(days, limit, offset, query, status)
 	if err != nil {
 		logError("logs report error: %v", err)
 		http.Error(w, "failed to query logs report", http.StatusInternalServerError)
@@ -634,10 +590,14 @@ func (g *Gateway) handleLogsReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(logs)
+	_ = json.NewEncoder(w).Encode(page)
 }
 
 func (g *Gateway) handleLogDetailReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	id := r.URL.Query().Get("id")
 	if id == "" {
 		http.Error(w, "missing request id", http.StatusBadRequest)
@@ -673,6 +633,10 @@ func (g *Gateway) handleSessionsReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleSessionDetailReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	id := r.URL.Query().Get("id")
 	if id == "" {
 		http.Error(w, "missing session id", http.StatusBadRequest)
@@ -692,6 +656,44 @@ func (g *Gateway) handleSessionDetailReport(w http.ResponseWriter, r *http.Reque
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(detail)
+}
+
+func (g *Gateway) handleLogDeleteReport(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "missing request id", http.StatusBadRequest)
+		return
+	}
+	found, err := g.storage.DeleteRequestLog(id)
+	if err != nil {
+		logError("log delete error: %v", err)
+		http.Error(w, "failed to delete log", http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "log not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (g *Gateway) handleSessionDeleteReport(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "missing session id", http.StatusBadRequest)
+		return
+	}
+	found, err := g.storage.DeleteSession(id)
+	if err != nil {
+		logError("session delete error: %v", err)
+		http.Error(w, "failed to delete session", http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func parsePositiveIntQuery(r *http.Request, key string, def, maxVal int) int {
@@ -813,18 +815,6 @@ func (g *Gateway) handleRouteTestReport(w http.ResponseWriter, r *http.Request) 
 	}
 	model := r.URL.Query().Get("model")
 	path := r.URL.Query().Get("path")
-	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
-	if provider != "" {
-		if path == "" {
-			path = "/v1/chat/completions"
-		}
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-		if !strings.HasPrefix(path, providerPathPrefix) {
-			path = providerPathPrefix + provider + path
-		}
-	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

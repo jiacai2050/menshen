@@ -1,6 +1,6 @@
 # Introduction
 
-menshen (门神) is a lightweight, local-first AI gateway written in Go. One standalone binary backed by SQLite handles credential injection, model routing, failover, response caching, and local observability for your AI clients.
+menshen (门神) is a lightweight, local-first AI gateway written in Go. One binary, one SQLite file: no Docker, no Postgres, no Redis. It handles credential injection, model routing, failover, response caching, and local observability for your AI clients, with first-class support for coding-agent workflows.
 
 > Landing page: <https://jiacai2050.github.io/menshen/>  
 > Source code: <https://github.com/jiacai2050/menshen>
@@ -61,7 +61,8 @@ flowchart LR
 ## Features
 
 - **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary. ([Routing](./routes.md))
-- **Keep Keys Local**: Inject upstream keys from `config.toml` and expose only a local token to clients, or pass client keys through. ([Configuration](./configuration.md))
-- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and fail over on errors or `429` rate limits. ([Routing](./routes.md) · [Failover](./failover.md))
-- **Zero-Token Caching**: Replay identical JSON and streaming SSE responses across providers from SQLite. ([Caching](./caching.md))
-- **Offline Dashboard & Sessions**: Embedded Web UI (`localhost:8081`) with usage trends, audit logs, and Coding Agent session timelines. ([Dashboard](./dashboard.md))
+- **Keep Keys Local**: Inject upstream keys from `config.toml` and expose only a local token to clients, or pass client keys through. No third-party cloud proxy. ([Configuration](./configuration.md))
+- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and keep cold standbys for errors and `429` rate limits. Dry-run any decision in the Route Tester. ([Routing](./routes.md) · [Failover](./failover.md))
+- **Zero-Token Caching**: Identical requests cost zero upstream tokens, even across providers. Replays both JSON and streaming SSE responses from SQLite. ([Caching](./caching.md))
+- **Agent Session Reconstruction**: Turns hundreds of stateless agent requests into multi-turn timelines that survive restarts and context compaction; export as Markdown or JSON. Works with Claude Code, Cursor, and any OpenAI/Anthropic SDK. ([Sessions](./dashboard.md))
+- **Offline Dashboard**: Embedded Web UI (`localhost:8081`) with usage trends, full audit payloads, and session timelines. No CDN, works air-gapped. ([Dashboard](./dashboard.md))

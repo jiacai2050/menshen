@@ -10,8 +10,8 @@ The cache key never includes the provider name:
 CacheKey = "v1:" + SHA256( CanonicalJSON({ "path": stripped_path, "request": normalized_effective_body }) )
 ```
 
-- Any `/provider/<name>` prefix is stripped before hashing, while distinct endpoints (such as `/v1/chat/completions` and `/v1/messages`) remain separate.
-- A response cached from one provider can be replayed for an identical request routed to another provider, including requests pinned via `/provider/<name>`, before capability checks or upstream calls run.
+- Distinct endpoints (such as `/v1/chat/completions` and `/v1/messages`) produce separate cache entries.
+- A response cached from one provider can be replayed for an identical request routed to another provider, before capability checks or upstream calls run.
 - `CacheKey` hashes the effective request body after target `model` rewriting. Two routes that resolve to the same effective model share cache entries, while distinct target models do not collide.
 
 ## 2. Canonical JSON normalization

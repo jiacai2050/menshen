@@ -163,6 +163,7 @@
                                 </svg>
                                 <span>Export MD</span>
                             </button>
+                            <button type="button" class="btn" style="color: var(--status-err);" @click="deleteSession()">Delete</button>
                         </div>
                     </div>
 
@@ -478,6 +479,20 @@
                     this.selectedSession = null;
                     if (window.location.pathname !== '/sessions') {
                         window.history.pushState({}, '', '/sessions');
+                    }
+                },
+
+                async deleteSession() {
+                    const s = this.selectedSession;
+                    if (!s) return;
+                    if (!confirm('Delete this session and all of its request logs? This cannot be undone.')) return;
+                    try {
+                        const res = await fetch('/__report/session-detail?id=' + encodeURIComponent(s.id), { method: 'DELETE' });
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        this.sessions = this.sessions.filter(x => x.id !== s.id);
+                        this.clearSelection();
+                    } catch (err) {
+                        this.error = 'Failed to delete session: ' + err.message;
                     }
                 },
 

@@ -36,7 +36,12 @@ docs:
 docs-serve:
 	mdbook serve docs --open
 
+# Recursively convert PNGs under DIR to WebP (originals kept): make webp DIR=docs
+DIR ?= docs
+webp:
+	find $(DIR) -type f -iname '*.png' -exec mogrify -format webp -define webp:method=6 -quality 85 {} +
+
 
 check: fmt-check vet test
 
-.PHONY: build test fmt fmt-check vet check run docs docs-serve
+.PHONY: build test fmt fmt-check vet check run docs docs-serve webp
