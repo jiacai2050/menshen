@@ -84,6 +84,7 @@ func run(configPath string) error {
 	if err != nil {
 		return err
 	}
+	handler.SetVersion(Version)
 
 	log.Printf("menshen API started on %s", cfg.Listen)
 	log.Printf("menshen Dashboard started on %s", cfg.DashboardListen)

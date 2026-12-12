@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -33,6 +34,7 @@ const (
 	reportSessionsPath      = "/__report/sessions"
 	reportSessionDetailPath = "/__report/session-detail"
 	reportConfigPath        = "/__report/config"
+	reportRouteTestPath     = "/__report/route-test"
 )
 
 const statusClientClosedRequest = 499
@@ -50,6 +52,13 @@ type Gateway struct {
 	storage *Storage
 	clients map[string]*http.Client // keyed by provider name (sharing transports per proxy URL)
 	bases   map[string]*url.URL     // keyed by provider base URL, parsed once at startup
+	version string
+}
+
+func (g *Gateway) SetVersion(version string) {
+	if v := strings.TrimSpace(version); v != "" {
+		g.version = v
+	}
 }
 
 func NewGateway(cfg Config, storage *Storage) (*Gateway, error) {
@@ -212,6 +221,10 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			g.handleConfigPage(w)
 			return
 		}
+		if r.URL.Path == "/routes" || strings.HasPrefix(r.URL.Path, "/routes/") {
+			g.handleRouteTesterPage(w)
+			return
+		}
 	}
 
 	if strings.HasPrefix(r.URL.Path, "/assets/") {
@@ -247,6 +260,9 @@ func (g *Gateway) ServeWebHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case reportConfigPath:
 			g.handleConfigReport(w, r)
+			return
+		case reportRouteTestPath:
+			g.handleRouteTestReport(w, r)
 			return
 		}
 	}
@@ -708,24 +724,27 @@ func (g *Gateway) getDays(r *http.Request) int {
 	return days
 }
 
-func (g *Gateway) handleOverview(w http.ResponseWriter) {
-	content, err := web.Assets.ReadFile("index.html")
+func (g *Gateway) serveWebPage(w http.ResponseWriter, filename, label string) {
+	content, err := web.Assets.ReadFile(filename)
 	if err != nil {
-		http.Error(w, "overview page not found", http.StatusNotFound)
+		http.Error(w, label+" not found", http.StatusNotFound)
 		return
 	}
+	version := g.version
+	if version == "" {
+		version = "dev"
+	}
+	rendered := strings.ReplaceAll(string(content), "{{VERSION}}", html.EscapeString(version))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(content)
+	_, _ = io.WriteString(w, rendered)
+}
+
+func (g *Gateway) handleOverview(w http.ResponseWriter) {
+	g.serveWebPage(w, "index.html", "overview page")
 }
 
 func (g *Gateway) handleLogsPage(w http.ResponseWriter) {
-	content, err := web.Assets.ReadFile("logs.html")
-	if err != nil {
-		http.Error(w, "logs page not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(content)
+	g.serveWebPage(w, "logs.html", "logs page")
 }
 
 func (g *Gateway) handleConfigReport(w http.ResponseWriter, r *http.Request) {
@@ -739,23 +758,40 @@ func (g *Gateway) handleConfigReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) handleSessionsPage(w http.ResponseWriter) {
-	content, err := web.Assets.ReadFile("sessions.html")
-	if err != nil {
-		http.Error(w, "sessions page not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(content)
+	g.serveWebPage(w, "sessions.html", "sessions page")
 }
 
 func (g *Gateway) handleConfigPage(w http.ResponseWriter) {
-	content, err := web.Assets.ReadFile("config.html")
-	if err != nil {
-		http.Error(w, "config page not found", http.StatusNotFound)
+	g.serveWebPage(w, "config.html", "config page")
+}
+
+func (g *Gateway) handleRouteTesterPage(w http.ResponseWriter) {
+	g.serveWebPage(w, "routes.html", "route tester page")
+}
+
+func (g *Gateway) handleRouteTestReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(content)
+	model := r.URL.Query().Get("model")
+	path := r.URL.Query().Get("path")
+	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	if provider != "" {
+		if path == "" {
+			path = "/v1/chat/completions"
+		}
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		if !strings.HasPrefix(path, providerPathPrefix) {
+			path = providerPathPrefix + provider + path
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(g.SimulateRoute(path, model))
 }
 
 func (g *Gateway) handleAssets(w http.ResponseWriter, r *http.Request) {

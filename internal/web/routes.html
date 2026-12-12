@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Route Tester | menshen</title>
+    <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/alpine.min.js"></script>
+    <style>
+        .tester-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+        .tester-form {
+            display: grid;
+            grid-template-columns: minmax(220px, 1.8fr) minmax(180px, 1fr) minmax(160px, 0.9fr) auto;
+            gap: 0.85rem;
+            padding: 1.15rem;
+            align-items: end;
+        }
+        .field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+        .field-label {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--ink-secondary);
+        }
+        .text-input,
+        .select-input {
+            height: 36px;
+            padding: 0 0.75rem;
+            font-family: var(--font-mono);
+            font-size: var(--text-sm);
+            color: var(--ink-primary);
+            background: var(--bg-canvas);
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            width: 100%;
+            transition: border-color 160ms var(--ease-out);
+        }
+        .select-input {
+            font-family: var(--font-sans);
+        }
+        .text-input:focus,
+        .select-input:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+        .test-btn {
+            height: 36px;
+            padding: 0 1.15rem;
+            border: none;
+            border-radius: 6px;
+            background: var(--accent);
+            color: var(--accent-ink);
+            font-family: inherit;
+            font-size: var(--text-sm);
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 160ms var(--ease-out);
+        }
+        .test-btn:hover {
+            background: var(--accent-hover);
+        }
+        .result-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.6rem 1.25rem;
+            padding: 0.85rem 1.15rem;
+            border-bottom: 1px solid var(--border-subtle);
+            background: var(--bg-canvas);
+            font-size: var(--text-sm);
+        }
+        .meta-pair {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            color: var(--ink-secondary);
+        }
+        .mono-val {
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            color: var(--ink-primary);
+            word-break: break-all;
+        }
+        .muted-val {
+            color: var(--ink-muted);
+            font-size: var(--text-sm);
+        }
+        .captures-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.65rem 1.15rem;
+            border-bottom: 1px solid var(--border-subtle);
+            background: var(--bg-sidebar);
+            font-size: var(--text-sm);
+        }
+        .error-box {
+            padding: 1rem 1.15rem;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            background: var(--status-err-bg);
+            color: var(--status-err);
+            font-size: var(--text-sm);
+        }
+        .row-matched {
+            background: var(--bg-active);
+        }
+        .row-skipped {
+            opacity: 0.62;
+        }
+        .panel-note {
+            font-size: 0.78rem;
+            color: var(--ink-muted);
+            font-weight: 400;
+        }
+        .target-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+        .target-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.4rem;
+        }
+        .rewrite-note {
+            font-size: 0.76rem;
+            color: var(--ink-muted);
+            font-family: var(--font-mono);
+        }
+        @media (max-width: 900px) {
+            .tester-form {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body x-data="routeTesterPage()">
+    <!-- Shared Single-Line Top Navigation -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <a href="/" class="brand">
+                <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+                    <line x1="12" y1="7" x2="12" y2="17"/>
+                    <line x1="9" y1="12" x2="9.01" y2="12"/>
+                    <line x1="15" y1="12" x2="15.01" y2="12"/>
+                </svg>
+                <span>门神 menshen</span>
+            </a>
+            <nav class="nav-links" aria-label="Primary">
+                <a href="/" class="nav-link">Overview</a>
+                <a href="/sessions" class="nav-link">Sessions</a>
+                <a href="/logs" class="nav-link">Audit Logs</a>
+                <a href="/routes" class="nav-link active">Route Tester</a>
+                <a href="/config" class="nav-link">Config</a>
+            </nav>
+        </div>
+
+        <div class="topbar-right">
+            <a href="https://github.com/jiacai2050/menshen" target="_blank" class="topbar-ext">GitHub</a>
+        </div>
+    </header>
+
+    <main class="console-main">
+        <div class="tester-stack">
+            <!-- Input Form -->
+            <section class="panel" aria-label="Route simulation input">
+                <div class="panel-head">
+                    <h2 class="panel-title">Simulate Request Routing</h2>
+                    <span class="panel-note">Dry-run against the active router without sending upstream traffic</span>
+                </div>
+                <form class="tester-form" @submit.prevent="runTest()">
+                    <div class="field-group">
+                        <label class="field-label" for="model-input">Requested Model</label>
+                        <input
+                            id="model-input"
+                            type="text"
+                            class="text-input"
+                            placeholder="e.g. gpt-4o-mini, claude-sonnet-4-6, coding"
+                            x-model="model"
+                            autocomplete="off"
+                            spellcheck="false"
+                        >
+                    </div>
+                    <div class="field-group">
+                        <label class="field-label" for="path-select">Endpoint</label>
+                        <select id="path-select" class="select-input" x-model="path">
+                            <option value="/v1/chat/completions">/v1/chat/completions (OpenAI)</option>
+                            <option value="/v1/responses">/v1/responses (OpenAI)</option>
+                            <option value="/v1/messages">/v1/messages (Anthropic)</option>
+                        </select>
+                    </div>
+                    <div class="field-group">
+                        <label class="field-label" for="provider-select">Pin Provider (optional)</label>
+                        <select id="provider-select" class="select-input" x-model="pinnedProvider">
+                            <option value="">Auto (model_routes)</option>
+                            <template x-for="p in providers" :key="p.name">
+                                <option :value="p.name" x-text="'/provider/' + p.name"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <button type="submit" class="test-btn">Test Route</button>
+                </form>
+            </section>
+
+            <!-- Simulation Result -->
+            <section class="panel" aria-label="Simulation result" x-show="result" x-cloak>
+                <div class="panel-head">
+                    <h2 class="panel-title">Routing Decision</h2>
+                    <span class="status-pill" :class="result && result.matched ? 'status-ok' : 'status-err'" x-text="result && result.matched ? 'HTTP ' + result.status_code + ' · Matched' : 'HTTP ' + (result ? result.status_code : '') + ' · Unmatched'"></span>
+                </div>
+
+                <!-- Error Banner when unmatched or incompatible -->
+                <template x-if="result && result.error">
+                    <div class="error-box">
+                        <span class="status-pill status-err" x-text="'HTTP ' + result.status_code"></span>
+                        <span class="mono-val" style="color: inherit;" x-text="result.error"></span>
+                    </div>
+                </template>
+
+                <!-- Match Metadata -->
+                <div class="result-meta" x-show="result">
+                    <span class="meta-pair">
+                        <span>Match:</span>
+                        <span class="param-item" x-text="result ? result.match_type : ''"></span>
+                    </span>
+                    <template x-if="result && result.matched_pattern">
+                        <span class="meta-pair">
+                            <span>Rule:</span>
+                            <span class="mono-val" style="font-weight: 600;" x-text="result.matched_pattern"></span>
+                        </span>
+                    </template>
+                    <span class="meta-pair">
+                        <span>Capability:</span>
+                        <span class="param-item" x-text="result ? result.capability : ''"></span>
+                    </span>
+                    <span class="meta-pair">
+                        <span>Upstream Path:</span>
+                        <span class="mono-val" x-text="result ? result.effective_path : ''"></span>
+                    </span>
+                    <span class="meta-pair">
+                        <span>Failover:</span>
+                        <span class="status-pill" :class="result && result.failover_enabled ? 'status-ok' : 'status-cancel'" x-text="failoverLabel()"></span>
+                    </span>
+                </div>
+
+                <!-- Wildcard Captures -->
+                <template x-if="result && result.captures && Object.keys(result.captures).length > 0">
+                    <div class="captures-bar">
+                        <span style="font-weight: 600; color: var(--ink-secondary);">Wildcard captures:</span>
+                        <template x-for="[k, v] in sortedCaptures()" :key="k">
+                            <span class="param-item" x-text="k + ' = ' + JSON.stringify(v)"></span>
+                        </template>
+                    </div>
+                </template>
+
+                <!-- Execution Plan Table -->
+                <template x-if="result && result.targets && result.targets.length > 0">
+                    <div style="overflow-x: auto;">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Role</th>
+                                    <th>Provider</th>
+                                    <th>Effective Model</th>
+                                    <th class="num-col">Weight</th>
+                                    <th>Notes</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="(t, idx) in result.targets" :key="idx">
+                                    <tr :class="t.role === 'skipped' ? 'row-skipped' : ''">
+                                        <td>
+                                            <span class="status-pill" :class="roleBadgeClass(t.role)" x-text="roleLabel(t)"></span>
+                                        </td>
+                                        <td>
+                                            <div class="mono-val" style="font-weight: 600;" x-text="t.provider"></div>
+                                            <div class="rewrite-note" x-text="t.base_url"></div>
+                                        </td>
+                                        <td>
+                                            <div class="mono-val" style="font-weight: 600;" x-text="t.effective_model || '—'"></div>
+                                            <template x-if="t.rewritten">
+                                                <div class="rewrite-note" x-text="'template: ' + t.template"></div>
+                                            </template>
+                                            <template x-if="!t.rewritten">
+                                                <div class="rewrite-note">passthrough</div>
+                                            </template>
+                                        </td>
+                                        <td class="num-col mono-val" x-text="t.role === 'pinned' ? '—' : t.weight"></td>
+                                        <td class="muted-val" x-text="targetNote(t)"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+            </section>
+
+            <!-- Active Routes Reference -->
+            <section class="panel" aria-label="Configured model routes">
+                <div class="panel-head">
+                    <h2 class="panel-title">Active Model Routes</h2>
+                    <span class="panel-note">Click any rule to test it · Ordered by match precedence</span>
+                </div>
+                <div style="overflow-x: auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 28%;">Pattern</th>
+                                <th>Targets</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="route in routes" :key="route.pattern">
+                                <tr
+                                    class="clickable"
+                                    :class="result && result.matched_pattern === route.pattern ? 'row-matched' : ''"
+                                    @click="tryPattern(route.pattern)"
+                                >
+                                    <td class="mono-val" style="font-weight: 600;">
+                                        <span x-text="route.pattern"></span>
+                                        <template x-if="result && result.matched_pattern === route.pattern">
+                                            <span class="status-pill status-ok" style="margin-left: 0.45rem;">matched</span>
+                                        </template>
+                                    </td>
+                                    <td>
+                                        <div class="target-list">
+                                            <template x-for="(t, idx) in route.targets" :key="idx">
+                                                <div class="target-row">
+                                                    <span class="param-item" style="font-weight: 600;" x-text="t.provider"></span>
+                                                    <template x-if="t.model">
+                                                        <span class="rewrite-note">&rarr;</span>
+                                                    </template>
+                                                    <template x-if="t.model">
+                                                        <span class="mono-val" x-text="t.model"></span>
+                                                    </template>
+                                                    <span class="status-pill" :class="t.weight === 0 ? 'status-cancel' : 'status-ok'" x-text="t.weight === 0 ? 'standby (0)' : 'weight ' + t.weight"></span>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                            <template x-if="!routes || routes.length === 0">
+                                <tr>
+                                    <td colspan="2" class="muted-val">No model routes configured.</td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <footer class="console-footer">
+        <span>门神 menshen {{VERSION}}</span>
+        <span>Exact match &rarr; longest wildcard &rarr; * catch-all</span>
+    </footer>
+
+    <script>
+        function routeTesterPage() {
+            return {
+                model: '',
+                path: '/v1/chat/completions',
+                pinnedProvider: '',
+                providers: [],
+                routes: [],
+                result: null,
+
+                async init() {
+                    try {
+                        const res = await fetch('/__report/config');
+                        if (res.ok) {
+                            const cfg = await res.json();
+                            this.providers = cfg.providers || [];
+                            this.routes = cfg.model_routes || [];
+                        }
+                    } catch (_) {}
+                },
+
+                async runTest() {
+                    const params = new URLSearchParams({
+                        model: this.model.trim(),
+                        path: this.path,
+                    });
+                    if (this.pinnedProvider) {
+                        params.set('provider', this.pinnedProvider);
+                    }
+                    try {
+                        const res = await fetch('/__report/route-test?' + params.toString());
+                        if (res.ok) {
+                            this.result = await res.json();
+                        }
+                    } catch (_) {}
+                },
+
+                tryPattern(pattern) {
+                    this.pinnedProvider = '';
+                    this.model = this.sampleModelForPattern(pattern);
+                    this.runTest();
+                },
+
+                sampleModelForPattern(pattern) {
+                    if (pattern === '*') return 'gpt-4o';
+                    if (!pattern.includes('*')) return pattern;
+                    return pattern.replace(/\*/g, 'demo');
+                },
+
+                sortedCaptures() {
+                    if (!this.result || !this.result.captures) return [];
+                    return Object.entries(this.result.captures).sort((a, b) => {
+                        return Number(a[0].slice(1)) - Number(b[0].slice(1));
+                    });
+                },
+
+                failoverLabel() {
+                    if (!this.result) return '';
+                    if (this.result.explicit) return 'Disabled (pinned provider)';
+                    if (this.result.failover_enabled) return 'Enabled';
+                    return 'Single target';
+                },
+
+                roleBadgeClass(role) {
+                    if (role === 'primary' || role === 'pinned') return 'status-ok';
+                    if (role === 'standby') return 'status-cancel';
+                    return 'status-err';
+                },
+
+                roleLabel(t) {
+                    if (t.role === 'pinned') return 'Pinned';
+                    if (t.role === 'primary') {
+                        const pct = Math.round(t.primary_chance * 10) / 10;
+                        return 'Primary · ' + pct + '%';
+                    }
+                    if (t.role === 'standby') return 'Standby';
+                    return 'Skipped';
+                },
+
+                targetNote(t) {
+                    if (t.role === 'pinned') return 'Explicitly selected via /provider/ prefix; failover disabled';
+                    if (t.role === 'skipped') return t.skip_reason || 'Skipped';
+                    if (t.role === 'standby') return 'Cold standby; only used if all primary targets fail';
+                    return 'Selected by weight; remaining eligible targets act as failover backups';
+                }
+            };
+        }
+    </script>
+</body>
+</html>

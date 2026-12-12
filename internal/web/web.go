@@ -2,5 +2,5 @@ package web
 
 import "embed"
 
-//go:embed assets/* index.html logs.html sessions.html config.html
+//go:embed assets/* index.html logs.html sessions.html config.html routes.html
 var Assets embed.FS

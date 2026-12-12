@@ -2008,3 +2008,113 @@ func TestDashboardConfigPageAndReport(t *testing.T) {
 		t.Fatalf("unexpected effective TOML:\n%s", view.TOML)
 	}
 }
+
+func TestDashboardRouteTesterPageAndReport(t *testing.T) {
+	cfg := Config{
+		Listen:          ":8080",
+		DashboardListen: "localhost:8081",
+		Providers: map[string]ProviderConfig{
+			"openai": {
+				Name:         "openai",
+				BaseURL:      "https://api.openai.com/v1",
+				Capabilities: []string{CapOpenAICompletions},
+			},
+			"openrouter": {
+				Name:         "openrouter",
+				BaseURL:      "https://openrouter.ai/api/v1",
+				Capabilities: []string{CapOpenAICompletions, CapAnthropicMessages},
+			},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"gpt-*": {
+				{Provider: "openai", Weight: Weight(8)},
+				{Provider: "openrouter", Model: "openai/gpt-$1", Weight: Weight(2)},
+			},
+			"coding": {
+				{Provider: "openai", Model: "gpt-4o", Weight: Weight(1)},
+				{Provider: "openrouter", Model: "openai/gpt-4o", Weight: Weight(0)},
+			},
+		},
+	}
+
+	gateway, err := NewGateway(cfg, nil)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+	gateway.SetVersion("v1.2.3")
+
+	// 1. All dashboard pages render the configured version in footer
+	for _, p := range []string{"/", "/sessions", "/logs", "/routes", "/config"} {
+		rec := httptest.NewRecorder()
+		gateway.ServeWebHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: code=%d, want 200", p, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, "v1.2.3") || strings.Contains(body, "{{VERSION}}") {
+			t.Fatalf("GET %s: version not rendered in footer", p)
+		}
+	}
+
+	pageRec := httptest.NewRecorder()
+	gateway.ServeWebHTTP(pageRec, httptest.NewRequest(http.MethodGet, "/routes", nil))
+	if pageRec.Code != http.StatusOK || !strings.Contains(pageRec.Body.String(), "<title>Route Tester | menshen</title>") {
+		t.Fatalf("GET /routes: code=%d", pageRec.Code)
+	}
+
+	query := func(rawQuery string) RouteSimulation {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		gateway.ServeWebHTTP(rec, httptest.NewRequest(http.MethodGet, "/__report/route-test?"+rawQuery, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /__report/route-test?%s status = %d, want 200", rawQuery, rec.Code)
+		}
+		var sim RouteSimulation
+		if err := json.Unmarshal(rec.Body.Bytes(), &sim); err != nil {
+			t.Fatalf("unmarshal simulation: %v", err)
+		}
+		return sim
+	}
+
+	// 2. Wildcard match with $1 capture and 80/20 weighted split
+	sim := query("model=gpt-4o-mini&path=/v1/chat/completions")
+	if !sim.Matched || sim.MatchType != "wildcard" || sim.MatchedPattern != "gpt-*" || !sim.FailoverEnabled {
+		t.Fatalf("unexpected wildcard sim: %+v", sim)
+	}
+	if len(sim.Captures) != 1 || sim.Captures["$1"] != "4o-mini" {
+		t.Fatalf("unexpected captures: %+v", sim.Captures)
+	}
+	if len(sim.Targets) != 2 || sim.Targets[0].PrimaryChance != 80 || sim.Targets[1].PrimaryChance != 20 || sim.Targets[1].EffectiveModel != "openai/gpt-4o-mini" {
+		t.Fatalf("unexpected wildcard targets: %+v", sim.Targets)
+	}
+
+	// 3. Anthropic endpoint skips OpenAI-only primary and routes to capable target
+	simAnthropic := query("model=gpt-4o&path=/v1/messages")
+	if !simAnthropic.Matched || simAnthropic.Capability != CapAnthropicMessages {
+		t.Fatalf("unexpected anthropic sim: %+v", simAnthropic)
+	}
+	if simAnthropic.Targets[0].Role != "skipped" || simAnthropic.Targets[1].Role != "primary" || simAnthropic.Targets[1].PrimaryChance != 100 {
+		t.Fatalf("unexpected anthropic target roles: %+v", simAnthropic.Targets)
+	}
+
+	// 4. Exact match with standby (weight = 0)
+	simExact := query("model=coding&path=/v1/chat/completions")
+	if !simExact.Matched || simExact.MatchType != "exact" || simExact.Targets[0].Role != "primary" || simExact.Targets[1].Role != "standby" {
+		t.Fatalf("unexpected exact sim: %+v", simExact)
+	}
+
+	// 5. Unmatched model returns status_code 400
+	simMissing := query("model=unknown-model&path=/v1/chat/completions")
+	if simMissing.Matched || simMissing.StatusCode != http.StatusBadRequest || !strings.Contains(simMissing.Error, "no route configured") {
+		t.Fatalf("unexpected missing sim: %+v", simMissing)
+	}
+
+	// 6. Explicit pinned provider disables failover and applies route model rewrite
+	simPinned := query("model=coding&path=/v1/chat/completions&provider=openrouter")
+	if !simPinned.Matched || !simPinned.Explicit || simPinned.FailoverEnabled || simPinned.MatchType != "explicit" {
+		t.Fatalf("unexpected pinned sim: %+v", simPinned)
+	}
+	if len(simPinned.Targets) != 1 || simPinned.Targets[0].Provider != "openrouter" || simPinned.Targets[0].EffectiveModel != "openai/gpt-4o" {
+		t.Fatalf("unexpected pinned targets: %+v", simPinned.Targets)
+	}
+}

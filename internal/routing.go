@@ -493,3 +493,193 @@ func (r *modelRouter) resolveExplicitModelOverride(providerName, requestedModel 
 	}
 	return ""
 }
+
+// RouteSimulation describes how the gateway would route a request without
+// sending any upstream traffic.
+type RouteSimulation struct {
+	RequestedModel  string                 `json:"requested_model"`
+	Path            string                 `json:"path"`
+	EffectivePath   string                 `json:"effective_path"`
+	Capability      string                 `json:"capability"`
+	Explicit        bool                   `json:"explicit"`
+	PinnedProvider  string                 `json:"pinned_provider,omitempty"`
+	Matched         bool                   `json:"matched"`
+	MatchType       string                 `json:"match_type"` // "exact", "wildcard", "catch-all", "explicit", "none"
+	MatchedPattern  string                 `json:"matched_pattern,omitempty"`
+	Captures        map[string]string      `json:"captures,omitempty"`
+	FailoverEnabled bool                   `json:"failover_enabled"`
+	StatusCode      int                    `json:"status_code"`
+	Error           string                 `json:"error,omitempty"`
+	Targets         []RouteSimulatedTarget `json:"targets"`
+}
+
+type RouteSimulatedTarget struct {
+	Provider       string  `json:"provider"`
+	BaseURL        string  `json:"base_url"`
+	Template       string  `json:"template,omitempty"`
+	EffectiveModel string  `json:"effective_model"`
+	Rewritten      bool    `json:"rewritten"`
+	Weight         int     `json:"weight"`
+	PrimaryChance  float64 `json:"primary_chance"` // 0..100 percentage among positive-weight eligible targets
+	Role           string  `json:"role"`           // "primary", "standby", "skipped", "pinned"
+	SkipReason     string  `json:"skip_reason,omitempty"`
+}
+
+func (g *Gateway) SimulateRoute(path, requestedModel string) RouteSimulation {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		path = "/v1/chat/completions"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	requestedModel = strings.TrimSpace(requestedModel)
+
+	sim := RouteSimulation{
+		RequestedModel: requestedModel,
+		Path:           path,
+		MatchType:      "none",
+	}
+
+	provider, effectivePath, explicit, err := g.resolveProvider(path)
+	sim.EffectivePath = effectivePath
+	sim.Explicit = explicit
+	if err != nil {
+		sim.StatusCode = http.StatusBadRequest
+		sim.Error = err.Error()
+		return sim
+	}
+
+	capName := CapOpenAICompletions
+	if proto := findProtocol(effectivePath); proto != nil {
+		capName = proto.Name()
+	} else if isAnthropicPath(effectivePath) {
+		capName = CapAnthropicMessages
+	}
+	sim.Capability = capName
+
+	if explicit {
+		sim.PinnedProvider = provider.Name
+		sim.MatchType = "explicit"
+		sim.FailoverEnabled = false
+
+		var matchedPattern, template, override string
+		var captures map[string]string
+		if requestedModel != "" {
+			if route, caps, ok := g.router.match(requestedModel); ok {
+				matchedPattern = route.pattern
+				if len(caps) > 0 {
+					captures = buildCaptureMap(caps)
+				}
+				for _, t := range route.targets {
+					if t.provider.Name == provider.Name {
+						template = t.model
+						override = resolveTargetModel(t.segments, requestedModel, caps)
+						break
+					}
+				}
+			}
+		}
+
+		sim.MatchedPattern = matchedPattern
+		sim.Captures = captures
+		sim.Matched = true
+		sim.StatusCode = http.StatusOK
+		effectiveModel := cmp.Or(override, requestedModel)
+		sim.Targets = []RouteSimulatedTarget{{
+			Provider:       provider.Name,
+			BaseURL:        provider.BaseURL,
+			Template:       template,
+			EffectiveModel: effectiveModel,
+			Rewritten:      override != "" && override != requestedModel,
+			Weight:         1,
+			PrimaryChance:  100,
+			Role:           "pinned",
+		}}
+		return sim
+	}
+
+	if requestedModel == "" {
+		sim.StatusCode = http.StatusBadRequest
+		sim.Error = "model is required"
+		return sim
+	}
+
+	route, caps, ok := g.router.match(requestedModel)
+	if !ok {
+		sim.StatusCode = http.StatusBadRequest
+		sim.Error = fmt.Sprintf("no route configured for model %q", requestedModel)
+		return sim
+	}
+
+	sim.MatchedPattern = route.pattern
+	switch {
+	case route.pattern == "*":
+		sim.MatchType = "catch-all"
+	case route.wildcardCount > 0:
+		sim.MatchType = "wildcard"
+	default:
+		sim.MatchType = "exact"
+	}
+	if len(caps) > 0 {
+		sim.Captures = buildCaptureMap(caps)
+	}
+
+	positiveWeight := 0
+	eligibleCount := 0
+	for _, t := range route.targets {
+		if t.provider.HasCapability(capName) {
+			eligibleCount++
+			if t.weight > 0 {
+				positiveWeight += t.weight
+			}
+		}
+	}
+
+	targets := make([]RouteSimulatedTarget, 0, len(route.targets))
+	for _, t := range route.targets {
+		override := resolveTargetModel(t.segments, requestedModel, caps)
+		effectiveModel := cmp.Or(override, requestedModel)
+		st := RouteSimulatedTarget{
+			Provider:       t.provider.Name,
+			BaseURL:        t.provider.BaseURL,
+			Template:       t.model,
+			EffectiveModel: effectiveModel,
+			Rewritten:      override != "" && override != requestedModel,
+			Weight:         t.weight,
+		}
+		if !t.provider.HasCapability(capName) {
+			st.Role = "skipped"
+			st.SkipReason = fmt.Sprintf("missing capability %q", capName)
+		} else if t.weight > 0 {
+			st.Role = "primary"
+			if positiveWeight > 0 {
+				st.PrimaryChance = float64(t.weight) * 100 / float64(positiveWeight)
+			}
+		} else {
+			st.Role = "standby"
+		}
+		targets = append(targets, st)
+	}
+
+	sim.Targets = targets
+	if eligibleCount == 0 {
+		sim.Matched = false
+		sim.StatusCode = http.StatusServiceUnavailable
+		sim.Error = fmt.Sprintf("no provider configured for model %q with capability %q", requestedModel, capName)
+		return sim
+	}
+
+	sim.Matched = true
+	sim.StatusCode = http.StatusOK
+	sim.FailoverEnabled = eligibleCount > 1
+	return sim
+}
+
+func buildCaptureMap(captures []string) map[string]string {
+	m := make(map[string]string, len(captures))
+	for i, c := range captures {
+		m["$"+strconv.Itoa(i+1)] = c
+	}
+	return m
+}
