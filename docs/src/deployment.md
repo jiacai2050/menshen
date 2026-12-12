@@ -1,4 +1,4 @@
-# Service deployment
+# Deployment
 
 `menshen` can run in the background on a workstation, homelab server, or VM using macOS `launchd` or Linux `systemd`.
 

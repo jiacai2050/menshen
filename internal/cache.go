@@ -28,7 +28,7 @@ func canStoreCachedResponse(r *http.Request, meta RequestMeta, statusCode int, r
 	if meta.Stream && !streamComplete {
 		return false
 	}
-	if cacheConfig.MaxBodyBytes > 0 && int64(len(responseBody)) > cacheConfig.MaxBodyBytes {
+	if cacheConfig.MaxBodyBytes > 0 && int64(len(responseBody)) > int64(cacheConfig.MaxBodyBytes) {
 		return false
 	}
 	return true

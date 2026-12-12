@@ -1,4 +1,4 @@
-# Configuration reference
+# Configuration
 
 `menshen` reads a single TOML file (`config.toml` by default).
 
@@ -40,37 +40,20 @@ token = "${MENSHEN_API_TOKEN}"
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 api_key = "${OPENAI_API_KEY}"
-capabilities = ["openai-completions"]
-
-[providers.deepseek]
-base_url = "https://api.deepseek.com"
-api_key = "${DEEPSEEK_API_KEY}"
-
-[providers.claude]
-base_url = "https://api.anthropic.com/v1"
-api_key = "${ANTHROPIC_API_KEY}"
-capabilities = ["anthropic-messages"]
 
 [providers.openrouter]
 base_url = "https://openrouter.ai/api/v1"
 api_key = "${OPENROUTER_API_KEY}"
 capabilities = ["openai-completions", "anthropic-messages"]
 proxy = "http://127.0.0.1:7890"
-timeout = 120
+timeout = "2m"
 
 [model_routes]
-"coding" = [
-  { provider = "deepseek",   model = "deepseek-chat" },
-  { provider = "openrouter", model = "deepseek/deepseek-chat", weight = 0 },
-]
 "gpt-*" = [
   { provider = "openai",     weight = 8 },
   { provider = "openrouter", model = "openai/gpt-$1", weight = 2 },
 ]
-"*" = [
-  { provider = "openai" },
-  { provider = "claude" },
-]
+"*" = [{ provider = "openai" }]
 
 [storage]
 path = "./data/menshen.db"
@@ -78,8 +61,8 @@ retention_days = 90
 
 [cache]
 enable = true
-max_body_bytes = 5242880
-max_age = 0
+max_body_bytes = "5MB"
+max_age = "0s"
 ```
 
 ## Field reference
@@ -113,12 +96,12 @@ Each provider defines an upstream connection and its credentials. `<name>` must 
 | `api_key` | `string` | Upstream API key (supports `${ENV}`). If empty, client-supplied auth headers are preserved transparently (BYOK) | `""` |
 | `headers` | `map[string]string` | Custom headers injected into upstream requests (values support `${ENV}`) | `{}` |
 | `proxy` | `string` | Optional HTTP/HTTPS/SOCKS5 proxy URL for this provider (supports `${ENV}`); empty uses standard `HTTP_PROXY`/`HTTPS_PROXY` env vars | `""` |
-| `timeout` | `int` | Request timeout in seconds for this provider (`0` = no timeout) | `300` |
+| `timeout` | `string` | Request timeout for this provider as a duration string (`"120s"`, `"2m"`, `"1h30m"`); `"0s"` = no timeout | `"300s"` |
 | `capabilities` | `[]string` | Supported API protocol capabilities: `"openai-completions"`, `"anthropic-messages"` | `["openai-completions"]` |
 
 ### `[model_routes]`
 
-Defines model routing, load balancing, cold standby, and upstream model renaming. Optional when only 1 provider is configured (defaults to `"*" = [{ provider = "<only>", weight = 1 }]`); required when multiple providers are configured.
+Optional with a single provider (defaults to `"*" = [{ provider = "<only>", weight = 1 }]`); required with multiple providers. See [Routing](./routes.md) for matching, rewriting, and failover semantics.
 
 Both inline array tables (`[model_routes]` with `"pattern" = [{ ... }]`) and expanded array-of-tables (`[[model_routes.pattern]]`) are valid TOML and parse identically.
 
@@ -135,5 +118,5 @@ Both inline array tables (`[model_routes]` with `"pattern" = [{ ... }]`) and exp
 | `storage.path` | `string` | File path for the SQLite WAL database (supports `${ENV}`) | `"./data/menshen.db"` |
 | `storage.retention_days` | `int` | Background worker purges logs older than N days every 24h (`0` disables cleanup) | `90` |
 | `cache.enable` | `bool` | Enable deterministic SHA-256 response caching (JSON and SSE streams) | `true` |
-| `cache.max_body_bytes` | `int64` | Skip caching responses exceeding this byte size (`0` = unlimited) | `5242880` (5 MiB) |
-| `cache.max_age` | `int64` | Cache TTL in seconds (`0` = never expire until log retention purges it) | `0` |
+| `cache.max_body_bytes` | `string` | Skip caching responses exceeding this size, as a size string (`"5MB"`, `"512KB"`); units are case-insensitive and 1024-based (KB/MB/GB/TB); `"0B"` = unlimited | `"5MB"` |
+| `cache.max_age` | `string` | Cache TTL as a duration string (`"3600s"`, `"1h"`, `"24h"`); `"0s"` = never expire until log retention purges it | `"0s"` |

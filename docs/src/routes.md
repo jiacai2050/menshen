@@ -1,11 +1,11 @@
-# Providers, protocols, and model routing
+# Routing
 
 `menshen` separates **where to connect** from **how to route**:
 
 - `[providers.<name>]` defines each upstream API (URL, credentials, timeout, protocol capabilities).
 - `[model_routes]` maps incoming `"model"` names to one or more provider targets, with optional model rewriting and failover weights.
 
-Here is a minimal multi-provider setup:
+A multi-provider example:
 
 ```toml
 [providers.openai]
@@ -40,25 +40,15 @@ capabilities = ["openai-completions", "anthropic-messages"]
 
 With this config:
 
-- Any `gpt-*` request (such as `gpt-4o-mini`) goes **100% to `openai`**. Only if `openai` errors, times out, or returns `429` does `menshen` fail over to `openrouter` with `"model"` rewritten to `openai/gpt-4o-mini`.
-- Any `claude-*` request (such as `claude-sonnet-4-6`) is split **80% to `anthropic`** and **20% to `openrouter`** (rewritten to `anthropic/claude-sonnet-4-6`), with automatic failover to the other target if the chosen one fails.
-- Any other model name falls back to `"*"` and routes to `deepseek` with `"model"` rewritten to `deepseek-flash`.
+- `gpt-*` goes entirely to `openai`, failing over to `openrouter` (rewritten to `openai/<model>`) on errors, timeouts, or `429`.
+- `claude-*` splits 80% to `anthropic` and 20% to `openrouter` (rewritten to `anthropic/<model>`), each failing over to the other.
+- Everything else falls back to `deepseek` as `deepseek-flash`.
 
-> Single-provider shortcut: if you only configure one `[providers.<name>]`, you can omit `[model_routes]` completely—`menshen` automatically routes `"*"` to that provider.
+> Single-provider shortcut: with only one `[providers.<name>]`, you can omit `[model_routes]`; `menshen` routes `"*"` to that provider.
 >
-> **Verify without guessing**: open the dashboard's **Route Tester** at `http://localhost:8081/routes` (or call `GET /__report/route-test?model=<name>&path=/v1/chat/completions`) to dry-run any model name against your live rules—seeing the winning pattern, `*` captures, rewritten model, and primary/standby targets without sending upstream traffic.
+> To dry-run a model name against your live rules without upstream traffic, use the dashboard's Route Tester (`http://localhost:8081/routes`) or `GET /__report/route-test?model=<name>&path=/v1/chat/completions`. Both show the winning pattern, `*` captures, rewritten model, and primary/standby targets.
 
 ## 1. How a request is routed
-
-When a client sends a request (such as `POST /v1/chat/completions` with `"model": "gpt-4o-mini"`), `menshen` resolves it in three steps:
-
-1. **Match the model pattern** in `[model_routes]`:
-   - **Exact match** wins first (keys without `*`).
-   - **Wildcard `*` match** comes next, ordered by **most literal characters** (ties broken by fewer `*`, then alphabetical order).
-   - **`"*"`** is the catch-all fallback (0 literal characters).
-   - If nothing matches, `menshen` returns `400 Bad Request` (omitting `"*"` turns `[model_routes]` into an allowlist).
-2. **Filter by protocol**: targets whose provider does not support the endpoint's protocol (`openai-completions` or `anthropic-messages`) are skipped. If none remain, `menshen` returns `503 Service Unavailable`.
-3. **Pick a target and rewrite `"model"`**: `menshen` picks an initial target among those with `weight > 0`, rewrites `"model"` if that target defines one, and keeps the remaining eligible targets as failover backups.
 
 ```mermaid
 flowchart TD
@@ -92,6 +82,8 @@ flowchart TD
     class Done ok;
     class Err400,Err503 err;
 ```
+
+Exact keys beat wildcards, and wildcards rank by literal character count (ties: fewer `*`, then alphabetical). `"*"` is the catch-all; omitting it turns `[model_routes]` into an allowlist, so unmatched models get `400`. The primary is drawn among `weight > 0` targets, its `model` template is applied, and the remaining protocol-eligible targets stay as failover backups.
 
 ### Matching precedence example
 
@@ -132,8 +124,7 @@ Each rule in `[model_routes]` maps a pattern to an array of targets:
 
 | Rule Key | Client `"model"` | Target `model` | Upstream `"model"` |
 | :--- | :--- | :--- | :--- |
-| `"gpt-*"` | `"gpt-4.1-mini"` | `"openai/$0"` | `"openai/gpt-4.1-mini"` |
-| `"gpt-*"` | `"gpt-4.1-mini"` | `"openai/gpt-$1"` | `"openai/gpt-4.1-mini"` |
+| `"gpt-*"` | `"gpt-4.1-mini"` | `"openai/$0"` or `"openai/gpt-$1"` | `"openai/gpt-4.1-mini"` |
 | `"qwen-*-*"` | `"qwen-coder-32b"` | `"qwen/${1}:${2}"` | `"qwen/coder:32b"` |
 | `"coding"` | `"coding"` | `"deepseek-chat"` | `"deepseek-chat"` |
 
@@ -141,9 +132,7 @@ All templates are validated at startup (for example, using `$2` when the pattern
 
 ### Weights and cold standby (`weight = 0`)
 
-- Targets with `weight > 0` split normal traffic proportionally (`weight / sum(positive_weights)`).
-- Targets with `weight = 0` receive **0%** of normal traffic and are only tried during [Failover](./failover.md) after all positive-weight targets fail.
-- Every rule must have at least one target with `weight > 0`.
+Positive-weight targets split traffic proportionally (`weight / sum(positive_weights)`); zero-weight targets are tried only during [Failover](./failover.md), after all positive-weight targets fail. Every rule must have at least one target with `weight > 0`.
 
 ## 3. Protocol capabilities
 

@@ -215,7 +215,7 @@ func TestForwardUpstreamUsesSelectedProvider(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", http.NoBody)
-	resp, _, err := gateway.forwardUpstream(req, http.NoBody, provider)
+	resp, _, err := gateway.forwardUpstream(req, http.NoBody, nil, "test-req", provider)
 	if err != nil {
 		t.Fatalf("forwardUpstream() error = %v", err)
 	}
@@ -1907,7 +1907,7 @@ func TestDashboardConfigPageAndReport(t *testing.T) {
 			"gpt-4-*": {{Provider: "openai", Model: "openai/$0"}},
 		},
 		Storage: StorageConfig{Path: "./data/menshen.db", RetentionDays: 90},
-		Cache:   CacheConfig{Enable: true, MaxBodyBytes: 5 << 20, MaxAge: 3600},
+		Cache:   CacheConfig{Enable: true, MaxBodyBytes: 5 << 20, MaxAge: Duration(3600 * time.Second)},
 	}
 
 	gateway, err := NewGateway(cfg, nil)
@@ -2116,5 +2116,123 @@ func TestDashboardRouteTesterPageAndReport(t *testing.T) {
 	}
 	if len(simPinned.Targets) != 1 || simPinned.Targets[0].Provider != "openrouter" || simPinned.Targets[0].EffectiveModel != "openai/gpt-4o" {
 		t.Fatalf("unexpected pinned targets: %+v", simPinned.Targets)
+	}
+}
+
+func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/custom" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"passthrough_ok":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"primary overloaded"}`))
+	}))
+	defer primary.Close()
+
+	secondary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"hello from backup"}}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}`))
+	}))
+	defer secondary.Close()
+
+	storage, err := OpenStorage(StorageConfig{Path: filepath.Join(t.TempDir(), "verbose.db")})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	t.Cleanup(func() { _ = storage.Close() })
+	gateway, err := NewGateway(Config{
+		Verbose: true,
+		Providers: map[string]ProviderConfig{
+			"primary":   {Name: "primary", BaseURL: primary.URL, APIKey: "sk-primary-secret-1234", Headers: map[string]string{"X-Test-Header": "trace-1"}},
+			"secondary": {Name: "secondary", BaseURL: secondary.URL, APIKey: "sk-backup-secret-5678"},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"gpt-4o": {
+				{Provider: "primary", Weight: Weight(1)},
+				{Provider: "secondary", Model: "backup-gpt-4o", Weight: Weight(0)},
+			},
+			"cached-model": {
+				{Provider: "secondary", Weight: Weight(1)},
+			},
+		},
+		Cache: CacheConfig{Enable: true, MaxBodyBytes: 1 << 20},
+	}, storage)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	// 1. Failover request: primary returns 500, secondary returns 200
+	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"ping-verbose"}]}`
+	rec := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(reqBody)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("failover status = %d, want 200", rec.Code)
+	}
+	waitForRequestLogs(t, storage, 1)
+
+	// 2. Normal request followed by cache hit
+	cacheReqBody := `{"model":"cached-model","messages":[{"role":"user","content":"cache-me"}]}`
+	recMiss := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(recMiss, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(cacheReqBody)))
+	if recMiss.Code != http.StatusOK {
+		t.Fatalf("cache miss status = %d, want 200", recMiss.Code)
+	}
+	waitForRequestLogs(t, storage, 2)
+
+	recHit := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(recHit, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(cacheReqBody)))
+	if recHit.Code != http.StatusOK || recHit.Header().Get("X-Cache") != "HIT" {
+		t.Fatalf("cache hit: code=%d X-Cache=%q", recHit.Code, recHit.Header().Get("X-Cache"))
+	}
+
+	// 3. Passthrough request (pinned to primary so response is deterministic)
+	rec3 := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec3, httptest.NewRequest(http.MethodPost, "/provider/primary/v1/custom", strings.NewReader(`{"probe":"raw-passthrough"}`)))
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("passthrough status = %d, want 200", rec3.Code)
+	}
+
+	logs := logBuf.String()
+	reqURLIdx := strings.Index(logs, `[DEBUG]`)
+	primaryReqLine := `Upstream Request: POST ` + primary.URL + `/v1/chat/completions headers=`
+	primaryBodyLine := `Request Body: {"model":"gpt-4o","messages":[{"role":"user","content":"ping-verbose"}]}`
+	if reqURLIdx < 0 || strings.Index(logs, primaryReqLine) > strings.Index(logs, primaryBodyLine) {
+		t.Fatalf("expected Upstream Request URL+headers to be logged before Request Body\nfull logs:\n%s", logs)
+	}
+
+	for _, want := range []string{
+		`[DEBUG]`,
+		primaryReqLine,
+		`"Authorization":"Bearer sk-...1234"`,
+		`"X-Test-Header":"trace-1"`,
+		primaryBodyLine,
+		`Upstream Response: 500 ` + primary.URL + `/v1/chat/completions headers=`,
+		`Upstream Request: POST ` + secondary.URL + `/v1/chat/completions headers=`,
+		`"Authorization":"Bearer sk-...5678"`,
+		`"model":"backup-gpt-4o"`,
+		`Upstream Response: 200 ` + secondary.URL + `/v1/chat/completions headers=`,
+		`Upstream Error Body: {"error":"primary overloaded"}`,
+		`Response Body: {"id":"chatcmpl-1"`,
+		`Cached Response Body: {"id":"chatcmpl-1"`,
+		`[DEBUG] [passthrough] [primary] Upstream Request: POST ` + primary.URL + `/v1/custom headers=`,
+		`[DEBUG] [passthrough] [primary] Request Body: {"probe":"raw-passthrough"}`,
+		`[DEBUG] [passthrough] [primary] Upstream Response: 200 ` + primary.URL + `/v1/custom headers=`,
+		`[DEBUG] [passthrough] [primary] Response Body: {"passthrough_ok":true}`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("verbose log missing %q\nfull logs:\n%s", want, logs)
+		}
+	}
+	for _, secret := range []string{"sk-primary-secret-1234", "sk-backup-secret-5678"} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("verbose log leaked secret %q", secret)
+		}
 	}
 }

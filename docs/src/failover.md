@@ -1,4 +1,4 @@
-# Failover and resilience
+# Failover
 
 When a matched `[model_routes]` rule has multiple targets, `menshen` automatically retries failed upstream attempts across the remaining capability-compatible targets.
 

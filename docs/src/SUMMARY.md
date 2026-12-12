@@ -5,13 +5,10 @@
 
 # User Guide
 
-- [Configuration Reference](./configuration.md)
-- [Providers, Protocols & Model Routing](./routes.md)
-- [Failover & Resilience](./failover.md)
-- [Response Caching](./caching.md)
-- [Dashboard, Auditing & Sessions](./dashboard-and-sessions.md)
-- [Service Deployment](./deployment.md)
-
-# Architecture & Development
-
-- [Development & Benchmarking](./development.md)
+- [Configuration](./configuration.md)
+- [Routing](./routes.md)
+- [Failover](./failover.md)
+- [Caching](./caching.md)
+- [Dashboard](./dashboard.md)
+- [Deployment](./deployment.md)
+- [Development](./development.md)

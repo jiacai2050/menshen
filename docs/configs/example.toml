@@ -24,8 +24,9 @@ api_key = "${OPENAI_API_KEY}"  # supports ${ENV}
 # capabilities = ["openai-completions"]
 # Optional: HTTP/SOCKS5 proxy for this provider (empty = use HTTP_PROXY/HTTPS_PROXY env vars)
 # proxy = "http://127.0.0.1:7890"  # supports ${ENV}
-# Optional: request timeout in seconds (default: 300, 0 = no timeout)
-# timeout = 300
+# Optional: request timeout (default: "300s", "0s" = no timeout)
+# Duration string: "300s", "5m", "1h30m"
+# timeout = "300s"
 # Optional: custom headers (useful for Cloudflare AI Gateway BYOK)
 # headers = { "cf-aig-authorization" = "Bearer ${CLOUDFLARE_API_KEY}" }  # values support ${ENV}
 
@@ -67,7 +68,9 @@ retention_days = 90
 
 [cache]
 enable = true
-# Skip caching responses larger than this size (bytes, 0 = no limit)
-max_body_bytes = 5242880
-# Cache TTL in seconds (0 = never expire)
-# max_age = 0
+# Skip caching responses larger than this size ("0B" = no limit)
+# Size string: "5MB", "512KB" (case-insensitive, 1024-based: KB/MB/GB/TB)
+max_body_bytes = "5MB"
+# Cache TTL ("0s" = never expire)
+# Duration string: "3600s", "1h", "24h"
+# max_age = "0s"

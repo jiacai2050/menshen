@@ -1,7 +1,5 @@
 # Getting started
 
-Install `menshen`, write a minimal config, and send your first OpenAI or Anthropic request through the proxy.
-
 ## 1. Installation
 
 ### One-liner script (macOS and Linux)
@@ -61,7 +59,7 @@ base_url = "https://api.openai.com/v1"
 api_key = "${OPENAI_API_KEY}"
 ```
 
-> Tip: When only one provider is configured, `[model_routes]` is optional and all requests route to that provider. With multiple providers, add a `[model_routes]` table (see [Providers, Protocols & Model Routing](./routes.md)).
+> With a single provider, `[model_routes]` is optional; with multiple providers it is required (see [Routing](./routes.md)).
 
 ## 3. Start the gateway
 
@@ -131,8 +129,4 @@ claude
 
 ## 5. Inspect traffic in the dashboard
 
-Open `http://localhost:8081` in your browser:
-
-- Overview (`/overview`) shows request counts, token trends, cache hit ratio, and per-model and per-provider tables.
-- Audit Logs (`/logs`) shows full request and response payloads, folded reasoning/thinking blocks, tool calls, status codes, and latency.
-- Sessions (`/sessions`) groups multi-turn agent conversations into step-by-step timelines and exports them as Markdown or JSON.
+Open `http://localhost:8081`: Overview shows usage trends and cache hit rate, Logs shows full request/response payloads, and Sessions groups agent conversations into exportable timelines. See [Dashboard](./dashboard.md).

@@ -1,4 +1,4 @@
-# Response caching
+# Caching
 
 `menshen` stores a deterministic response cache in SQLite. Matching non-streaming JSON and streaming SSE requests are replayed locally in under a millisecond without consuming upstream tokens.
 
@@ -11,7 +11,7 @@ CacheKey = "v1:" + SHA256( CanonicalJSON({ "path": stripped_path, "request": nor
 ```
 
 - Any `/provider/<name>` prefix is stripped before hashing, while distinct endpoints (such as `/v1/chat/completions` and `/v1/messages`) remain separate.
-- Because the provider identifier is excluded, a response cached from one provider can be replayed for an identical request routed to another provider, including requests pinned via `/provider/<name>`, before capability checks or upstream calls run.
+- A response cached from one provider can be replayed for an identical request routed to another provider, including requests pinned via `/provider/<name>`, before capability checks or upstream calls run.
 - `CacheKey` hashes the effective request body after target `model` rewriting. Two routes that resolve to the same effective model share cache entries, while distinct target models do not collide.
 
 ## 2. Canonical JSON normalization
@@ -27,7 +27,7 @@ Identical requests often differ in key order, whitespace, or non-semantic metada
 
 ## 3. Non-stream and SSE stream replay
 
-Only `POST` requests to audited protocol routes returning HTTP `200 OK` within `cache.max_body_bytes` (default `5 MiB`) are cached.
+Only `POST` requests to audited protocol routes returning HTTP `200 OK` within `cache.max_body_bytes` (default `"5MB"`, 5242880 bytes) are cached.
 
 For `stream: true` requests, responses are cached only when the SSE stream finishes cleanly with its official terminal signal (`data: [DONE]` for OpenAI, or `event: message_stop` for Anthropic) and was not truncated by `max_body_bytes` or client cancellation (`499`). Partial streams are never cached.
 
@@ -38,8 +38,8 @@ Replayed responses set `X-Cache: HIT` (with `Content-Type: text/event-stream` fo
 ```toml
 [cache]
 enable = true
-# Skip caching responses larger than 5 MiB (0 = no limit)
-max_body_bytes = 5242880
-# Cache TTL in seconds (0 = never expire until storage.retention_days cleanup)
-max_age = 0
+# Skip caching responses larger than 5 MB ("0B" = no limit)
+max_body_bytes = "5MB"
+# Cache TTL ("0s" = never expire until storage.retention_days cleanup)
+max_age = "0s"
 ```

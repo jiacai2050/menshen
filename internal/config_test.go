@@ -316,11 +316,19 @@ base_url = "https://default.example"
 
 [providers.zero_timeout]
 base_url = "https://zero.example"
-timeout = 0
+timeout = "0s"
 
 [providers.custom_timeout]
 base_url = "https://custom.example"
-timeout = 45
+timeout = "45s"
+
+[providers.string_timeout]
+base_url = "https://string.example"
+timeout = "1m30s"
+
+[providers.minute_timeout]
+base_url = "https://minute.example"
+timeout = "5m"
 
 [model_routes]
 "*" = [{ provider = "default_timeout" }]
@@ -338,17 +346,76 @@ path = "./test.db"
 	if got := cfg.Providers["custom_timeout"].EffectiveTimeout(); got != 45*time.Second {
 		t.Fatalf("custom EffectiveTimeout() = %v, want 45s", got)
 	}
+	if got := cfg.Providers["string_timeout"].EffectiveTimeout(); got != 90*time.Second {
+		t.Fatalf("string EffectiveTimeout() = %v, want 1m30s", got)
+	}
+	if got := cfg.Providers["minute_timeout"].EffectiveTimeout(); got != 5*time.Minute {
+		t.Fatalf("minute EffectiveTimeout() = %v, want 5m", got)
+	}
 
 	_, err := LoadConfig(writeTestConfig(t, `
 [providers.bad]
 base_url = "https://bad.example"
-timeout = -1
+timeout = "-1s"
 
 [storage]
 path = "./test.db"
 `))
 	if err == nil || !strings.Contains(err.Error(), "timeout must not be negative") {
 		t.Fatalf("LoadConfig() error = %v, want negative timeout error", err)
+	}
+
+	_, err = LoadConfig(writeTestConfig(t, `
+[providers.bad]
+base_url = "https://bad.example"
+timeout = "abc"
+
+[storage]
+path = "./test.db"
+`))
+	if err == nil || !strings.Contains(err.Error(), "invalid duration") {
+		t.Fatalf("LoadConfig() error = %v, want invalid duration error", err)
+	}
+}
+
+func TestLoadConfigCacheMaxAge(t *testing.T) {
+	cfg := loadTestConfig(t, `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+
+[cache]
+max_age = "24h"
+
+[storage]
+path = "./test.db"
+`)
+	if got := cfg.Cache.MaxAge.Seconds(); got != 86400 {
+		t.Fatalf("max_age Seconds() = %d, want 86400", got)
+	}
+
+	cfg = loadTestConfig(t, `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+
+[cache]
+max_age = "1h"
+
+[storage]
+path = "./test.db"
+`)
+	if got := cfg.Cache.MaxAge.Seconds(); got != 3600 {
+		t.Fatalf("max_age Seconds() = %d, want 3600", got)
+	}
+
+	_, err := LoadConfig(writeTestConfig(t, `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+
+[cache]
+max_age = "-1h"
+`))
+	if err == nil || !strings.Contains(err.Error(), "max_age must not be negative") {
+		t.Fatalf("LoadConfig() error = %v, want negative max_age error", err)
 	}
 }
 
@@ -412,9 +479,19 @@ retention_days = -1
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 [cache]
-max_body_bytes = -1
+max_body_bytes = "-1B"
 `,
-			wantErr: "max_body_bytes must not be negative",
+			wantErr: "invalid size",
+		},
+		{
+			name: "integer max_body_bytes rejected",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+[cache]
+max_body_bytes = 5242880
+`,
+			wantErr: "invalid size",
 		},
 		{
 			name: "negative max_age",
@@ -422,9 +499,18 @@ max_body_bytes = -1
 [providers.openai]
 base_url = "https://api.openai.com/v1"
 [cache]
-max_age = -1
+max_age = "-1s"
 `,
 			wantErr: "max_age must not be negative",
+		},
+		{
+			name: "integer timeout rejected",
+			toml: `
+[providers.openai]
+base_url = "https://api.openai.com/v1"
+timeout = 300
+`,
+			wantErr: "invalid duration",
 		},
 	}
 

@@ -110,13 +110,13 @@ curl http://localhost:8080/v1/messages \
 Full guides and architecture deep-dives are available in the **[menshen Documentation](https://jiacai2050.github.io/menshen/docs/)**:
 
 - [Getting Started](https://jiacai2050.github.io/menshen/docs/getting-started.html)
-- [Configuration Reference](https://jiacai2050.github.io/menshen/docs/configuration.html)
-- [Providers, Protocols & Model Routing](https://jiacai2050.github.io/menshen/docs/routes.html)
-- [Failover & Resilience](https://jiacai2050.github.io/menshen/docs/failover.html)
-- [Response Caching](https://jiacai2050.github.io/menshen/docs/caching.html)
-- [Dashboard, Auditing & Sessions](https://jiacai2050.github.io/menshen/docs/dashboard-and-sessions.html)
-- [Service Deployment (`launchd` & `systemd`)](https://jiacai2050.github.io/menshen/docs/deployment.html)
-- [Development & Benchmarking](https://jiacai2050.github.io/menshen/docs/development.html)
+- [Configuration](https://jiacai2050.github.io/menshen/docs/configuration.html)
+- [Routing](https://jiacai2050.github.io/menshen/docs/routes.html)
+- [Failover](https://jiacai2050.github.io/menshen/docs/failover.html)
+- [Caching](https://jiacai2050.github.io/menshen/docs/caching.html)
+- [Dashboard](https://jiacai2050.github.io/menshen/docs/dashboard.html)
+- [Deployment](https://jiacai2050.github.io/menshen/docs/deployment.html)
+- [Development](https://jiacai2050.github.io/menshen/docs/development.html)
 
 ## License
 

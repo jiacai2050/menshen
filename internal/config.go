@@ -52,19 +52,20 @@ type ProviderConfig struct {
 	APIKey       string            `toml:"api_key"`
 	Headers      map[string]string `toml:"headers"`
 	Proxy        string            `toml:"proxy"`
-	Timeout      *int              `toml:"timeout"`
+	Timeout      *Duration         `toml:"timeout"`
 	Capabilities []string          `toml:"capabilities"`
 }
 
-func Timeout(seconds int) *int {
-	return &seconds
+func Timeout(seconds int) *Duration {
+	d := Duration(time.Duration(seconds) * time.Second)
+	return &d
 }
 
 func (p ProviderConfig) EffectiveTimeout() time.Duration {
 	if p.Timeout == nil {
 		return defaultProviderTimeoutSec * time.Second
 	}
-	return time.Duration(*p.Timeout) * time.Second
+	return time.Duration(*p.Timeout)
 }
 
 func (p ProviderConfig) HasCapability(capName string) bool {
@@ -80,9 +81,9 @@ type StorageConfig struct {
 }
 
 type CacheConfig struct {
-	Enable       bool  `toml:"enable"`
-	MaxBodyBytes int64 `toml:"max_body_bytes"`
-	MaxAge       int64 `toml:"max_age"`
+	Enable       bool     `toml:"enable"`
+	MaxBodyBytes ByteSize `toml:"max_body_bytes"`
+	MaxAge       Duration `toml:"max_age"`
 }
 
 type CLIOptions struct {
@@ -409,8 +410,8 @@ func (c Config) EffectiveView() EffectiveConfigView {
 		},
 		Cache: EffectiveCacheConfig{
 			Enable:       c.Cache.Enable,
-			MaxBodyBytes: c.Cache.MaxBodyBytes,
-			MaxAge:       c.Cache.MaxAge,
+			MaxBodyBytes: int64(c.Cache.MaxBodyBytes),
+			MaxAge:       c.Cache.MaxAge.Seconds(),
 		},
 		Providers:   providers,
 		ModelRoutes: routes,

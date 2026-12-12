@@ -1,4 +1,4 @@
-# Dashboard, auditing, and sessions
+# Dashboard
 
 `menshen` embeds a Web dashboard on `localhost:8081` (configurable via `dashboard_listen`). The binary bundles Pico CSS, Alpine.js, and Chart.js directly, so the UI makes no external CDN requests and works in offline or air-gapped environments.
 

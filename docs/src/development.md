@@ -1,4 +1,4 @@
-# Development and benchmarking
+# Development
 
 `menshen` keeps its dependency footprint small: standard library packages plus `go-toml/v2` and pure-Go `modernc.org/sqlite`.
 

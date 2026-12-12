@@ -14,7 +14,7 @@ Using multiple tools (Claude Code, Cursor, scripts) across multiple providers (O
 - Prompts, token usage, and multi-step agent runs are hard to inspect locally.
 - Identical requests keep hitting upstream APIs and paying for the same tokens.
 
-menshen solves these locally—your keys and traffic never pass through a third-party cloud proxy.
+menshen solves these locally: your keys and traffic never pass through a third-party cloud proxy.
 
 ```mermaid
 flowchart LR
@@ -64,4 +64,4 @@ flowchart LR
 - **Keep Keys Local**: Inject upstream keys from `config.toml` and expose only a local token to clients, or pass client keys through. ([Configuration](./configuration.md))
 - **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and fail over on errors or `429` rate limits. ([Routing](./routes.md) · [Failover](./failover.md))
 - **Zero-Token Caching**: Replay identical JSON and streaming SSE responses across providers from SQLite. ([Caching](./caching.md))
-- **Offline Dashboard & Sessions**: Embedded Web UI (`localhost:8081`) with usage trends, audit logs, and Coding Agent session timelines. ([Dashboard & Sessions](./dashboard-and-sessions.md))
+- **Offline Dashboard & Sessions**: Embedded Web UI (`localhost:8081`) with usage trends, audit logs, and Coding Agent session timelines. ([Dashboard](./dashboard.md))

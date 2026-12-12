@@ -345,10 +345,6 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if g.cfg.Verbose && len(meta.EffectiveBody) > 0 {
-		logInfo("Request Body: %s", meta.EffectiveBody)
-	}
-
 	requestLog := RequestLog{
 		ID:          newRequestID(),
 		CreatedAt:   startedAt,
@@ -360,7 +356,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if canUseCache(r, meta, g.cfg.Cache) {
-		cached, err := g.storage.FindCachedResponse(meta.CacheKey, g.cfg.Cache.MaxAge)
+		cached, err := g.storage.FindCachedResponse(meta.CacheKey, g.cfg.Cache.MaxAge.Seconds())
 		if err != nil {
 			logError("cache lookup failed: %v", err)
 		}
@@ -408,7 +404,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if g.cfg.Verbose && len(responseBody) > 0 {
-		logInfo("Response Body: %s", responseBody)
+		logDebug("[%s] [%s] Response Body: %s", requestLog.ID, requestLog.Provider, responseBody)
 	}
 
 	usage, err := proto.ExtractUsage(requestLog.ID, responseBody)
@@ -501,7 +497,7 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 	capturedBytes := captured.Bytes()
 
 	if len(capturedBytes) > 0 && g.cfg.Verbose {
-		logInfo("Stream Response Body: %s", capturedBytes)
+		logDebug("[%s] [%s] Stream Response Body: %s", requestLog.ID, requestLog.Provider, capturedBytes)
 	}
 
 	statusCode := resp.StatusCode
@@ -557,6 +553,15 @@ func (g *Gateway) serveCachedResponse(w http.ResponseWriter, r *http.Request, st
 	if isStream {
 		if flusher, ok := w.(http.Flusher); ok {
 			flusher.Flush()
+		}
+	}
+
+	if g.cfg.Verbose {
+		if len(requestLog.RequestBody) > 0 {
+			logDebug("[%s] [%s] Request Body: %s", requestLog.ID, requestLog.Provider, requestLog.RequestBody)
+		}
+		if len(cached.ResponseBody) > 0 {
+			logDebug("[%s] [%s] Cached Response Body: %s", requestLog.ID, requestLog.Provider, cached.ResponseBody)
 		}
 	}
 
@@ -813,7 +818,20 @@ func (g *Gateway) handleAssets(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) proxyPassthrough(w http.ResponseWriter, r *http.Request, provider ProviderConfig) {
 	startedAt := time.Now()
-	resp, _, err := g.forwardUpstream(r, r.Body, provider)
+	var reqBody io.Reader = r.Body
+	var rawReq []byte
+	if g.cfg.Verbose && r.Body != nil {
+		var err error
+		rawReq, err = io.ReadAll(r.Body)
+		if err != nil {
+			logError("[passthrough] [%s] read request body failed: %v", provider.Name, err)
+			http.Error(w, "failed to read request body", http.StatusBadRequest)
+			return
+		}
+		reqBody = bytes.NewReader(rawReq)
+	}
+
+	resp, _, err := g.forwardUpstream(r, reqBody, rawReq, "passthrough", provider)
 	if err != nil {
 		logError("[passthrough] [%s] upstream request failed: %v", provider.Name, err)
 		http.Error(w, "upstream request failed", http.StatusBadGateway)
@@ -823,8 +841,17 @@ func (g *Gateway) proxyPassthrough(w http.ResponseWriter, r *http.Request, provi
 
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	if _, err := io.Copy(w, resp.Body); err != nil {
+
+	var respSrc io.Reader = resp.Body
+	var respBuf bytes.Buffer
+	if g.cfg.Verbose {
+		respSrc = io.TeeReader(resp.Body, &respBuf)
+	}
+	if _, err := io.Copy(w, respSrc); err != nil {
 		logError("[passthrough] [%s] response copy failed: %v", provider.Name, err)
+	}
+	if g.cfg.Verbose && respBuf.Len() > 0 {
+		logDebug("[passthrough] [%s] Response Body: %s", provider.Name, respBuf.Bytes())
 	}
 
 	duration := time.Since(startedAt)
@@ -835,12 +862,20 @@ func (g *Gateway) proxyPassthrough(w http.ResponseWriter, r *http.Request, provi
 // connection is dropped, so a huge error body cannot stall a request.
 const drainLimit = 64 << 10
 
-func drainAndCloseBody(resp *http.Response) {
-	if resp == nil || resp.Body == nil {
+func (g *Gateway) discardFailedResponse(requestID string, att *attemptResult) {
+	if att == nil || att.resp == nil || att.resp.Body == nil {
 		return
 	}
-	_, _ = io.CopyN(io.Discard, resp.Body, drainLimit)
-	resp.Body.Close()
+	if g.cfg.Verbose {
+		body, _ := io.ReadAll(io.LimitReader(att.resp.Body, drainLimit))
+		if len(body) > 0 {
+			logDebug("[%s] [%s] [%d] Upstream Error Body: %s", requestID, att.provider.Name, att.resp.StatusCode, body)
+		}
+		att.resp.Body.Close()
+		return
+	}
+	_, _ = io.CopyN(io.Discard, att.resp.Body, drainLimit)
+	att.resp.Body.Close()
 }
 
 // failureCause describes why an upstream attempt failed, for logs and storage.
@@ -910,7 +945,7 @@ func (g *Gateway) forwardWithFailover(
 			logInfo("[%s] failover to provider %s (attempt %d/%d)", requestLog.ID, p.Name, i+1, len(candidates))
 		}
 
-		resp, duration, err := g.forwardUpstream(r, bytes.NewReader(meta.EffectiveBody), p)
+		resp, duration, err := g.forwardUpstream(r, bytes.NewReader(meta.EffectiveBody), meta.EffectiveBody, requestLog.ID, p)
 		att := &attemptResult{
 			resp:     resp,
 			meta:     meta,
@@ -926,17 +961,13 @@ func (g *Gateway) forwardWithFailover(
 
 		if !shouldFailover(resp, nil) {
 			// Success
-			if lastHTTP != nil {
-				drainAndCloseBody(lastHTTP.resp)
-			}
+			g.discardFailedResponse(requestLog.ID, lastHTTP)
 			g.applyLogMetadata(requestLog, att.provider, att.meta)
 			return resp, meta, nil
 		}
 
 		logError("[%s] upstream returned %d from %s (%.3fs)", requestLog.ID, resp.StatusCode, p.Name, duration.Seconds())
-		if lastHTTP != nil {
-			drainAndCloseBody(lastHTTP.resp)
-		}
+		g.discardFailedResponse(requestLog.ID, lastHTTP)
 		lastHTTP = att
 	}
 
@@ -974,7 +1005,7 @@ func (g *Gateway) respondBadGateway(w http.ResponseWriter, r *http.Request, requ
 	http.Error(w, "upstream request failed", http.StatusBadGateway)
 }
 
-func (g *Gateway) forwardUpstream(r *http.Request, body io.Reader, provider ProviderConfig) (*http.Response, time.Duration, error) {
+func (g *Gateway) forwardUpstream(r *http.Request, body io.Reader, bodyBytes []byte, requestID string, provider ProviderConfig) (*http.Response, time.Duration, error) {
 	base, ok := g.bases[provider.BaseURL]
 	if !ok {
 		return nil, 0, fmt.Errorf("no upstream base URL registered for %q", provider.BaseURL)
@@ -988,6 +1019,13 @@ func (g *Gateway) forwardUpstream(r *http.Request, body io.Reader, provider Prov
 	g.copyRequestHeaders(upstreamRequest.Header, r.Header, provider)
 	g.applyProviderHeaders(upstreamRequest.Header, provider, r.URL.Path)
 
+	if g.cfg.Verbose {
+		logDebug("[%s] [%s] Upstream Request: %s %s headers=%s", requestID, provider.Name, upstreamRequest.Method, upstreamRequest.URL.String(), formatVerboseHeaders(upstreamRequest.Header))
+		if len(bodyBytes) > 0 {
+			logDebug("[%s] [%s] Request Body: %s", requestID, provider.Name, bodyBytes)
+		}
+	}
+
 	startedAt := time.Now()
 	resp, err := g.clientForProvider(provider).Do(upstreamRequest)
 	duration := time.Since(startedAt)
@@ -995,7 +1033,40 @@ func (g *Gateway) forwardUpstream(r *http.Request, body io.Reader, provider Prov
 		return nil, duration, fmt.Errorf("send upstream request: %w", err)
 	}
 
+	if g.cfg.Verbose {
+		logDebug("[%s] [%s] Upstream Response: %d %s headers=%s", requestID, provider.Name, resp.StatusCode, upstreamRequest.URL.String(), formatVerboseHeaders(resp.Header))
+	}
+
 	return resp, duration, nil
+}
+
+func formatVerboseHeaders(h http.Header) string {
+	if len(h) == 0 {
+		return "{}"
+	}
+	redacted := make(map[string]string, len(h))
+	for k, vals := range h {
+		joined := strings.Join(vals, ", ")
+		if isSensitiveHeader(k) {
+			redacted[k] = maskHeaderValue(k, joined)
+		} else {
+			redacted[k] = joined
+		}
+	}
+	b, err := json.Marshal(redacted)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+func maskHeaderValue(name, value string) string {
+	if strings.EqualFold(name, authHeaderName) {
+		if scheme, cred, ok := strings.Cut(value, " "); ok {
+			return scheme + " " + maskSecret(strings.TrimSpace(cred))
+		}
+	}
+	return maskSecret(value)
 }
 
 func isAnthropicPath(path string) bool {
