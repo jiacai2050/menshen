@@ -112,3 +112,5 @@ Existing SQLite databases from older versions of `menshen` are backfilled automa
 ### Inspecting and exporting workflows
 
 Opening `/sessions/<session_id>` deduplicates repeated history so each step displays only the new messages, tool calls, tool outputs, and assistant reply, with buttons to copy Markdown or export `.md` and `.json`. Deleting a session removes all of its turns and their underlying request logs.
+
+The exported transcript is agent-agnostic: it captures the conversation, not the tool. Use it to review exactly what an agent did, or feed it to a different agent (for example, continue a Claude Code conversation in Cursor) instead of starting over.

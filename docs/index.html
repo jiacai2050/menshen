@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="menshen is a local-first OpenAI and Anthropic compatible AI gateway for auth injection, provider failover, usage auditing, and response caching."
+      content="menshen is a local-first AI gateway in one Go binary: centralized keys, automatic routing and failover, and agent sessions you can export and continue across tools."
     />
     <title>menshen (门神) | Your AI traffic, under your control</title>
     <link rel="icon" href="https://liujiacai.net/favicon.ico" />
@@ -22,6 +22,20 @@
           const saved = localStorage.getItem("menshen-theme");
           if (saved === "light" || saved === "dark") {
             document.documentElement.setAttribute("data-theme", saved);
+          }
+        } catch (_) {}
+      })();
+    </script>
+    <script>
+      // Language auto-selection: manual choice (localStorage) wins over browser language.
+      (() => {
+        try {
+          const here = location.pathname.endsWith("index.zh.html") ? "zh" : "en";
+          const saved = localStorage.getItem("menshen-lang");
+          const want = saved || (/^zh\b/i.test(navigator.language || "") ? "zh" : "en");
+          if (want !== here) {
+            const target = want === "zh" ? "index.zh.html" : "index.html";
+            location.replace(new URL(target, location.href).href + location.search + location.hash);
           }
         } catch (_) {}
       })();
@@ -555,7 +569,23 @@
         max-width: 60ch;
       }
 
-      /* Features 3x2 Hairline Grid */
+      .lang-toggle {
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: var(--text-sm);
+        padding: 0.3rem 0.6rem;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+      }
+
+      .lang-toggle:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+
+      /* Features Hairline Grid */
       .feature-grid {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -942,6 +972,7 @@
             </a>
           </div>
 
+          <button class="lang-toggle" id="lang-toggle" type="button" aria-label="切换到中文版">中文</button>
           <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme">
             <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z" />
@@ -964,7 +995,7 @@
 
         <div class="hero-bar">
           <p class="hero-summary">
-            A local-first OpenAI and Anthropic compatible gateway that puts auth injection, weighted failover, SQLite auditing, and response caching on your own machine.
+            A local-first AI gateway in one Go binary. Keys stay on your machine, routing fails over on its own, and your agent sessions follow you across tools.
           </p>
 
           <a class="btn-primary" href="#quick-start">
@@ -997,33 +1028,21 @@
         <div class="container">
           <div class="section-header">
             <h2 class="section-title">Everything in the Path</h2>
-            <p class="section-note">Auth, routing, caching, and visibility in a single local Go binary.</p>
+            <p class="section-note">Keys, routing, and sessions in a single local Go binary.</p>
           </div>
 
           <div class="feature-grid">
             <article class="feature-cell">
-              <h3>One API. Any provider.</h3>
-              <p>Keep clients pointed at one stable OpenAI or Anthropic endpoint while mixing OpenAI, Claude, DeepSeek, and other upstreams behind it.</p>
+              <h3>Your keys stay home.</h3>
+              <p>All provider credentials live in one local TOML config. Clients only ever see your local gateway token. Nothing leaves your machine.</p>
             </article>
             <article class="feature-cell">
-              <h3>Failover that just works.</h3>
-              <p>Distribute requests by weight and automatically retry network errors, 5xx responses, and rate limits against the next healthy provider.</p>
+              <h3>Routing that heals itself.</h3>
+              <p>Glob patterns send each model to weighted primaries and cold standbys. Errors and 429s are retried or hedged before your client notices.</p>
             </article>
             <article class="feature-cell">
-              <h3>See what you spend.</h3>
-              <p>Audit requests, responses, and token usage in local SQLite. Streaming usage is captured too without sending data to a third party.</p>
-            </article>
-            <article class="feature-cell">
-              <h3>Cache the repeat work.</h3>
-              <p>Reuse matching JSON and streaming SSE responses locally with configurable size and age limits to cut latency and upstream costs.</p>
-            </article>
-            <article class="feature-cell">
-              <h3>Bring your own keys.</h3>
-              <p>Keep real provider credentials in a local TOML config. Clients only ever receive your local gateway token.</p>
-            </article>
-            <article class="feature-cell">
-              <h3>One binary. Zero fuss.</h3>
-              <p>A small Go service with SQLite and embedded dashboard assets. Ready for a laptop, homelab, or air-gapped environment.</p>
+              <h3>Sessions that follow you.</h3>
+              <p>Full conversations rebuilt from Claude Code, Cursor, or any SDK traffic. Export as Markdown or JSON and continue in a different agent.</p>
             </article>
           </div>
         </div>
@@ -1325,6 +1344,20 @@
               .catch(() => {});
           });
         });
+
+        // Language toggle: manual choice overrides browser-language auto-selection.
+        const langBtn = document.getElementById("lang-toggle");
+        if (langBtn) {
+          langBtn.addEventListener("click", () => {
+            const here = location.pathname.endsWith("index.zh.html") ? "zh" : "en";
+            const next = here === "zh" ? "en" : "zh";
+            try {
+              localStorage.setItem("menshen-lang", next);
+            } catch (_) {}
+            const target = next === "zh" ? "index.zh.html" : "index.html";
+            location.href = new URL(target, location.href).href + location.search + location.hash;
+          });
+        }
       })();
     </script>
   </body>

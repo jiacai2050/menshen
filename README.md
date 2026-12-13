@@ -1,6 +1,8 @@
 # menshen (门神)
 
-**menshen** is a lightweight, local-first AI gateway written in Go. One binary, one SQLite file: no Docker, no Postgres, no Redis. Your keys and traffic never leave your machine.
+English | [简体中文](README.zh-CN.md)
+
+**menshen** is a local-first AI gateway written in Go: one binary, one SQLite file. Your keys and traffic never leave your machine.
 
 Built for coding-agent workflows: unified credentials, model routing with weighted failover, zero-token response caching, and automatic reconstruction of agent sessions from stateless HTTP traffic.
 
@@ -31,12 +33,9 @@ flowchart LR
 
 ## Highlights
 
-- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary.
-- **Keep Keys Local**: Inject upstream API keys from `config.toml`; clients only see a local token. No third-party cloud proxy.
-- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and keep cold standbys for errors and `429` rate limits.
-- **Zero-Token Caching**: Identical requests cost zero upstream tokens, even across providers. Replays both JSON and streaming SSE responses.
-- **Agent Session Reconstruction**: Turns hundreds of stateless agent requests into multi-turn timelines that survive restarts and context compaction; export as Markdown/JSON. Works with Claude Code, Cursor, and any OpenAI/Anthropic SDK.
-- **Offline Dashboard & Route Tester**: Usage trends, full audit payloads, and dry-run routing decisions, all embedded with no CDN.
+- **Centralized Key Management**: All upstream keys live in one local `config.toml`; clients only see a local gateway token (or pass their own keys through). Keys never leave your machine, and no third-party cloud proxy is involved.
+- **Automatic Routing & Failover**: Glob patterns route models to weighted primaries and cold standbys, with model-name rewriting, retries, and request hedging on errors and `429` rate limits, before your client sees a failure.
+- **Session Sync Across Agents**: Traffic from Claude Code, Cursor, or any OpenAI/Anthropic SDK is reassembled into full conversation timelines: every turn, tool call, retry, and context compaction. Export as Markdown/JSON and continue the same conversation in a different agent.
 
 | Overview & Trends | Audit Logs |
 | :---: | :---: |

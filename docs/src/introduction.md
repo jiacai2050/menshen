@@ -1,6 +1,6 @@
 # Introduction
 
-menshen (门神) is a lightweight, local-first AI gateway written in Go. One binary, one SQLite file: no Docker, no Postgres, no Redis. It handles credential injection, model routing, failover, response caching, and local observability for your AI clients, with first-class support for coding-agent workflows.
+menshen (门神) is a local-first AI gateway written in Go: one binary, one SQLite file. It keeps your keys local, routes and fails over automatically, and lets agent sessions travel between tools.
 
 > Landing page: <https://jiacai2050.github.io/menshen/>  
 > Source code: <https://github.com/jiacai2050/menshen>
@@ -60,9 +60,6 @@ flowchart LR
 
 ## Features
 
-- **One Port, Two Protocols**: Native OpenAI and Anthropic API proxy (including SSE streaming) in a single binary. ([Routing](./routes.md))
-- **Keep Keys Local**: Inject upstream keys from `config.toml` and expose only a local token to clients, or pass client keys through. No third-party cloud proxy. ([Configuration](./configuration.md))
-- **Routing & Failover**: Match models with wildcards, rewrite names, split traffic by weight, and keep cold standbys for errors and `429` rate limits. Dry-run any decision in the Route Tester. ([Routing](./routes.md) · [Failover](./failover.md))
-- **Zero-Token Caching**: Identical requests cost zero upstream tokens, even across providers. Replays both JSON and streaming SSE responses from SQLite. ([Caching](./caching.md))
-- **Agent Session Reconstruction**: Turns hundreds of stateless agent requests into multi-turn timelines that survive restarts and context compaction; export as Markdown or JSON. Works with Claude Code, Cursor, and any OpenAI/Anthropic SDK. ([Sessions](./dashboard.md))
-- **Offline Dashboard**: Embedded Web UI (`localhost:8081`) with usage trends, full audit payloads, and session timelines. No CDN, works air-gapped. ([Dashboard](./dashboard.md))
+- **Centralized Key Management**: All upstream keys live in one local `config.toml`; clients only see a local gateway token (or pass their own keys through). Keys never leave your machine, and no third-party cloud proxy is involved. ([Configuration](./configuration.md))
+- **Automatic Routing & Failover**: Glob patterns route models to weighted primaries and cold standbys, with model-name rewriting, retries, and request hedging on errors and `429` rate limits, before your client sees a failure. Dry-run any decision in the Route Tester. ([Routing](./routes.md) · [Failover](./failover.md))
+- **Session Sync Across Agents**: Traffic from Claude Code, Cursor, or any OpenAI/Anthropic SDK is reassembled into full conversation timelines: every turn, tool call, retry, and context compaction. Export as Markdown or JSON and continue the same conversation in a different agent. ([Sessions](./dashboard.md))

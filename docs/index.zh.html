@@ -1,0 +1,1365 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="menshen 是一个单 Go 二进制的本地优先 AI 网关：Key 集中管理、自动路由容灾、Agent 会话导出后跨工具延续。"
+    />
+    <title>menshen (门神) | 你的 AI 流量，尽在掌控</title>
+    <link rel="icon" href="https://liujiacai.net/favicon.ico" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (() => {
+        try {
+          const saved = localStorage.getItem("menshen-theme");
+          if (saved === "light" || saved === "dark") {
+            document.documentElement.setAttribute("data-theme", saved);
+          }
+        } catch (_) {}
+      })();
+    </script>
+    <script>
+      // Language auto-selection: manual choice (localStorage) wins over browser language.
+      (() => {
+        try {
+          const here = location.pathname.endsWith("index.zh.html") ? "zh" : "en";
+          const saved = localStorage.getItem("menshen-lang");
+          const want = saved || (/^zh\b/i.test(navigator.language || "") ? "zh" : "en");
+          if (want !== here) {
+            const target = want === "zh" ? "index.zh.html" : "index.html";
+            location.replace(new URL(target, location.href).href + location.search + location.hash);
+          }
+        } catch (_) {}
+      })();
+    </script>
+    <style>
+      :root {
+        color-scheme: light;
+
+        --bg-page: #f4f5f3;
+        --bg-surface: #ffffff;
+        --bg-surface-subtle: #eaece8;
+        --bg-nav-scrolled: rgba(244, 245, 243, 0.88);
+        --bg-code: #121518;
+
+        --text-primary: #111315;
+        --text-secondary: #464d54;
+        --text-muted: #586069;
+        --text-on-accent: #ffffff;
+
+        --accent: #c92a2a;
+        --accent-hover: #a61e1e;
+        --accent-soft: rgba(201, 42, 42, 0.08);
+
+        --border: #d8dcd6;
+        --border-strong: #111315;
+        --grid-line: rgba(17, 19, 21, 0.055);
+
+        --font-sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
+        --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+        --text-heading: clamp(1.5rem, 2.2vw, 1.875rem);
+        --text-body: 1rem;
+        --text-sm: 0.875rem;
+
+        --container-max: 1120px;
+        --gutter: clamp(1.25rem, 4vw, 2.5rem);
+        --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+        --radius-sm: 4px;
+        --radius-md: 8px;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+
+        --bg-page: #0e1012;
+        --bg-surface: #15181c;
+        --bg-surface-subtle: #1c2026;
+        --bg-nav-scrolled: rgba(14, 16, 18, 0.88);
+        --bg-code: #0a0c0e;
+
+        --text-primary: #f1f3f5;
+        --text-secondary: #a8b0b9;
+        --text-muted: #8d96a0;
+        --text-on-accent: #ffffff;
+
+        --accent: #e04848;
+        --accent-hover: #f06060;
+        --accent-soft: rgba(224, 72, 72, 0.12);
+
+        --border: #262b32;
+        --border-strong: #f1f3f5;
+        --grid-line: rgba(241, 243, 245, 0.045);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          color-scheme: dark;
+
+          --bg-page: #0e1012;
+          --bg-surface: #15181c;
+          --bg-surface-subtle: #1c2026;
+          --bg-nav-scrolled: rgba(14, 16, 18, 0.88);
+          --bg-code: #0a0c0e;
+
+          --text-primary: #f1f3f5;
+          --text-secondary: #a8b0b9;
+          --text-muted: #8d96a0;
+          --text-on-accent: #ffffff;
+
+          --accent: #e04848;
+          --accent-hover: #f06060;
+          --accent-soft: rgba(224, 72, 72, 0.12);
+
+          --border: #262b32;
+          --border-strong: #f1f3f5;
+          --grid-line: rgba(241, 243, 245, 0.045);
+        }
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        background-color: var(--bg-page);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: var(--text-body);
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out);
+      }
+
+      ::selection {
+        background-color: var(--accent);
+        color: var(--text-on-accent);
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      img,
+      svg {
+        display: block;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+        border-radius: 2px;
+      }
+
+      code,
+      pre {
+        font-family: var(--font-mono);
+      }
+
+      :not(pre) > code {
+        font-size: var(--text-sm);
+        padding: 0.1rem 0.38rem;
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-surface-subtle);
+        border: 1px solid var(--border);
+        color: var(--text-primary);
+      }
+
+      .mono {
+        font-family: var(--font-mono);
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .container {
+        width: 100%;
+        max-width: var(--container-max);
+        margin-inline: auto;
+        padding-inline: var(--gutter);
+      }
+
+      /* Navigation */
+      .site-nav {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 50;
+        border-bottom: 1px solid transparent;
+        background-color: transparent;
+        transition: background-color 200ms var(--ease-out), border-color 200ms var(--ease-out), backdrop-filter 200ms var(--ease-out);
+      }
+
+      .site-nav.is-scrolled {
+        background-color: var(--bg-nav-scrolled);
+        border-bottom-color: var(--border);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+      }
+
+      .nav-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5rem;
+        height: 4.25rem;
+      }
+
+      .brand-wordmark {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.6rem;
+        font-size: 1.25rem;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        white-space: nowrap;
+        transition: color 180ms var(--ease-out);
+      }
+
+      .brand-wordmark:hover {
+        color: var(--accent);
+      }
+
+      .brand-seal {
+        display: inline-grid;
+        place-items: center;
+        width: 1.85rem;
+        height: 1.85rem;
+        background-color: var(--accent);
+        border-radius: 3px;
+        color: #ffffff;
+        font-size: 0.95rem;
+        font-weight: 700;
+        line-height: 1;
+      }
+
+      .brand-han {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--text-muted);
+      }
+
+      .nav-actions {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 1.65rem;
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--text-secondary);
+      }
+
+      .nav-link {
+        padding-block: 0.25rem;
+        white-space: nowrap;
+        transition: color 160ms var(--ease-out);
+      }
+
+      .nav-link:hover {
+        color: var(--text-primary);
+      }
+
+      .nav-link-accent {
+        color: var(--text-primary);
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+      }
+
+      .nav-link-accent:hover {
+        color: var(--accent);
+      }
+
+      .theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        color: var(--text-secondary);
+        background-color: var(--bg-surface);
+        transition: border-color 180ms var(--ease-out), color 180ms var(--ease-out);
+      }
+
+      .theme-toggle:hover {
+        border-color: var(--text-primary);
+        color: var(--text-primary);
+      }
+
+      .theme-toggle svg {
+        width: 1rem;
+        height: 1rem;
+      }
+
+      .icon-sun {
+        display: none;
+      }
+
+      :root[data-theme="dark"] .icon-sun {
+        display: block;
+      }
+
+      :root[data-theme="dark"] .icon-moon {
+        display: none;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) .icon-sun {
+          display: block;
+        }
+
+        :root:not([data-theme="light"]) .icon-moon {
+          display: none;
+        }
+      }
+
+      /* Hero */
+      .hero {
+        position: relative;
+        padding-top: clamp(7rem, 12vh, 9.25rem);
+        padding-bottom: clamp(3.75rem, 8vh, 5.75rem);
+        border-bottom: 1px solid var(--border);
+        background-image:
+          linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+          linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+        background-size: 64px 64px;
+        background-position: top center;
+      }
+
+      .hero::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(ellipse 80% 70% at 50% 0%, transparent 45%, var(--bg-page) 100%);
+      }
+
+      .hero-inner {
+        position: relative;
+        z-index: 1;
+      }
+
+      .hero-title {
+        margin: 0;
+        font-size: clamp(2.75rem, 7.2vw, 5.75rem);
+        font-weight: 700;
+        line-height: 0.98;
+        letter-spacing: -0.045em;
+        color: var(--text-primary);
+        text-align: left;
+      }
+
+      .hero-title-line {
+        display: block;
+      }
+
+      .hero-accent {
+        color: var(--accent);
+      }
+
+      .hero-bar {
+        margin-top: clamp(1.75rem, 4.5vh, 2.75rem);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+        gap: 1.5rem 3rem;
+      }
+
+      .hero-summary {
+        margin: 0;
+        max-width: 58ch;
+        font-size: var(--text-body);
+        color: var(--text-secondary);
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.6rem;
+        padding: 0.8rem 1.4rem;
+        background-color: var(--accent);
+        color: var(--text-on-accent);
+        font-size: var(--text-sm);
+        font-weight: 600;
+        border-radius: var(--radius-sm);
+        white-space: nowrap;
+        transition: background-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+      }
+
+      .btn-primary:hover {
+        background-color: var(--accent-hover);
+        transform: translateY(-1px);
+      }
+
+      .btn-primary svg {
+        width: 1rem;
+        height: 1rem;
+        transition: transform 180ms var(--ease-out);
+      }
+
+      .btn-primary:hover svg {
+        transform: translateX(3px);
+      }
+
+      .install-strip {
+        margin-top: 2rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem 2rem;
+        font-size: var(--text-sm);
+      }
+
+      .install-inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.75rem;
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .install-cmd {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+        overflow-x: auto;
+        white-space: nowrap;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        scrollbar-width: none;
+      }
+
+      .install-cmd::-webkit-scrollbar {
+        display: none;
+      }
+
+      .install-cmd code {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--text-primary);
+      }
+
+      .install-prompt {
+        color: var(--accent);
+        font-weight: 600;
+        user-select: none;
+      }
+
+      .copy-btn {
+        flex-shrink: 0;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--text-secondary);
+        padding: 0.25rem 0.6rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-surface);
+        transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+      }
+
+      .copy-btn:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+
+      .text-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-size: var(--text-sm);
+        font-weight: 600;
+        color: var(--text-primary);
+        border-bottom: 1px solid var(--border-strong);
+        padding-bottom: 0.1rem;
+        transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+      }
+
+      .text-link:hover {
+        color: var(--accent);
+        border-color: var(--accent);
+      }
+
+      .install-links {
+        display: inline-flex;
+        align-items: center;
+        gap: 1.35rem;
+      }
+
+      /* Sections */
+      .site-main {
+        flex: 1;
+        padding-bottom: clamp(4rem, 8vw, 6rem);
+      }
+
+      .section {
+        padding-top: clamp(3.5rem, 6.5vw, 5rem);
+      }
+
+      .section + .section {
+        border-top: 1px solid var(--border);
+        margin-top: clamp(3.5rem, 6.5vw, 5rem);
+      }
+
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem 2rem;
+        margin-bottom: clamp(1.5rem, 3vw, 2.25rem);
+      }
+
+      .section-title {
+        margin: 0;
+        font-size: var(--text-heading);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.2;
+      }
+
+      .section-note {
+        margin: 0;
+        font-size: var(--text-body);
+        color: var(--text-secondary);
+        max-width: 60ch;
+      }
+
+      .lang-toggle {
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text-secondary);
+        font: inherit;
+        font-size: var(--text-sm);
+        padding: 0.3rem 0.6rem;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+      }
+
+      .lang-toggle:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+
+      /* Features Hairline Grid */
+      .feature-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1px;
+        background-color: var(--border);
+        border: 1px solid var(--border);
+      }
+
+      .feature-cell {
+        background-color: var(--bg-surface);
+        padding: clamp(1.5rem, 3vw, 2rem);
+      }
+
+      .feature-cell h3 {
+        margin: 0;
+        font-size: var(--text-body);
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .feature-cell p {
+        margin: 0.6rem 0 0;
+        font-size: var(--text-body);
+        color: var(--text-secondary);
+      }
+
+      /* Architecture Flow Diagram */
+      .arch-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+        gap: clamp(2rem, 5vw, 4rem);
+        align-items: center;
+      }
+
+      .arch-copy p {
+        margin: 0.85rem 0 0;
+        color: var(--text-secondary);
+        max-width: 52ch;
+      }
+
+      .flow-board {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto minmax(0, 1fr);
+        grid-template-rows: auto auto auto;
+        align-items: center;
+        gap: 0.75rem 0.65rem;
+        padding: clamp(1.25rem, 2.5vw, 1.75rem);
+        border: 1px solid var(--border);
+        background-color: var(--bg-surface);
+      }
+
+      .flow-node {
+        padding: 1rem;
+        border: 1px solid var(--border);
+        background-color: var(--bg-page);
+        min-width: 0;
+      }
+
+      .flow-node.is-gateway {
+        grid-column: 3;
+        grid-row: 1;
+        border-color: var(--accent);
+        background-color: var(--accent-soft);
+      }
+
+      .flow-node.is-client {
+        grid-column: 1;
+        grid-row: 1;
+      }
+
+      .flow-node.is-provider {
+        grid-column: 5;
+        grid-row: 1;
+      }
+
+      .flow-node.is-storage {
+        grid-column: 3;
+        grid-row: 3;
+      }
+
+      .flow-node h3 {
+        margin: 0;
+        font-size: var(--text-body);
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .flow-node p {
+        margin: 0.35rem 0 0;
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+        line-height: 1.45;
+      }
+
+      .flow-edge {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.15rem;
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--text-muted);
+        text-align: center;
+        white-space: nowrap;
+      }
+
+      .flow-edge-arrow {
+        color: var(--accent);
+        font-weight: 700;
+        line-height: 1;
+      }
+
+      .flow-edge.is-left {
+        grid-column: 2;
+        grid-row: 1;
+      }
+
+      .flow-edge.is-right {
+        grid-column: 4;
+        grid-row: 1;
+      }
+
+      .flow-edge.is-down {
+        grid-column: 3;
+        grid-row: 2;
+      }
+
+      /* Embedded Dashboard — Real Screenshots with Segmented Control */
+      .dashboard-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 1.25rem 2rem;
+        margin-bottom: 1.75rem;
+      }
+
+      .dashboard-meta {
+        margin: 0.75rem 0 0;
+        font-size: var(--text-sm);
+        color: var(--text-muted);
+      }
+
+      .segmented {
+        display: inline-flex;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background-color: var(--bg-surface);
+        padding: 0.2rem;
+        gap: 0.15rem;
+      }
+
+      .segmented-tab {
+        padding: 0.42rem 0.9rem;
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--text-secondary);
+        border-radius: 3px;
+        transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+      }
+
+      .segmented-tab:hover {
+        color: var(--text-primary);
+      }
+
+      .segmented-tab[aria-selected="true"] {
+        background-color: var(--text-primary);
+        color: var(--bg-page);
+        font-weight: 600;
+      }
+
+      .preview-frame {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        background-color: var(--bg-surface);
+        overflow: hidden;
+      }
+
+      .preview-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.7rem 1.1rem;
+        border-bottom: 1px solid var(--border);
+        background-color: var(--bg-surface-subtle);
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        color: var(--text-muted);
+      }
+
+      .preview-panel {
+        margin: 0;
+        background-color: #f4f6f7;
+      }
+
+      .preview-panel[hidden] {
+        display: none;
+      }
+
+      .preview-panel img {
+        width: 100%;
+        height: auto;
+      }
+
+      /* Quick Start — 4 Sequential Steps */
+      .steps-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        background-color: var(--border);
+        border: 1px solid var(--border);
+      }
+
+      .step-item {
+        background-color: var(--bg-surface);
+        padding: clamp(1.5rem, 3vw, 2rem);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+
+      .step-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+
+      .step-num {
+        font-size: var(--text-sm);
+        font-weight: 700;
+        color: var(--accent);
+      }
+
+      .step-title {
+        margin: 0.35rem 0 0;
+        font-size: var(--text-body);
+        font-weight: 700;
+        color: var(--text-primary);
+      }
+
+      .step-code {
+        margin: 0;
+        padding: 0.85rem 1rem;
+        background-color: var(--bg-code);
+        color: #e6ebf0;
+        border-radius: var(--radius-sm);
+        font-size: var(--text-sm);
+        line-height: 1.55;
+        overflow-x: auto;
+      }
+
+      .step-note {
+        margin: 0;
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+      }
+
+      .steps-footer {
+        margin-top: 2rem;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem 2rem;
+      }
+
+      .steps-footer-note {
+        margin: 0;
+        font-size: var(--text-sm);
+        color: var(--text-secondary);
+      }
+
+      /* Footer */
+      .site-footer {
+        border-top: 1px solid var(--border);
+        padding-block: 2.25rem;
+        font-size: var(--text-sm);
+        color: var(--text-muted);
+      }
+
+      .footer-inner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem 2rem;
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1.25rem;
+      }
+
+      .footer-links a {
+        transition: color 160ms var(--ease-out);
+      }
+
+      .footer-links a:hover {
+        color: var(--accent);
+      }
+
+      /* Responsive */
+      @media (max-width: 960px) {
+        .hero-bar,
+        .feature-grid,
+        .arch-layout,
+        .steps-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .flow-board {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto;
+        }
+
+        .flow-node.is-client,
+        .flow-node.is-gateway,
+        .flow-node.is-provider,
+        .flow-node.is-storage,
+        .flow-edge.is-left,
+        .flow-edge.is-right,
+        .flow-edge.is-down {
+          grid-column: 1;
+          grid-row: auto;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .nav-inner {
+          gap: 0.75rem;
+        }
+
+        .nav-links {
+          gap: 1rem;
+        }
+
+        .brand-han,
+        .nav-hide-sm {
+          display: none;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+
+        *,
+        *::before,
+        *::after {
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav id="site-nav" class="site-nav" aria-label="主导航">
+      <div class="container nav-inner">
+        <a class="brand-wordmark" href="#">
+          <span class="brand-seal" aria-hidden="true">门</span>
+          <span>menshen</span>
+          <span class="brand-han">门神</span>
+        </a>
+
+        <div class="nav-actions">
+          <div class="nav-links">
+            <a class="nav-link" href="#features">功能</a>
+            <a class="nav-link nav-hide-sm" href="#how-it-works">架构</a>
+            <a class="nav-link" href="#dashboard">仪表盘</a>
+            <a class="nav-link nav-hide-sm" href="#quick-start">快速开始</a>
+            <a class="nav-link" href="docs/">文档</a>
+            <a class="nav-link nav-link-accent" href="https://github.com/jiacai2050/menshen">
+              <span>GitHub</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 17L17 7M9 7h8v8" />
+              </svg>
+            </a>
+          </div>
+
+          <button class="lang-toggle" id="lang-toggle" type="button" aria-label="Switch to English">EN</button>
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换配色主题">
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z" />
+            </svg>
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="container hero-inner">
+        <h1 class="hero-title">
+          <span class="hero-title-line">你的 AI 流量，</span>
+          <span class="hero-title-line"><span class="hero-accent">尽在掌控。</span></span>
+        </h1>
+
+        <div class="hero-bar">
+          <p class="hero-summary">
+            一个 Go 二进制实现的本地优先 AI 网关。密钥留在本机，路由自动容灾，Agent 会话随你跨工具延续。
+          </p>
+
+          <a class="btn-primary" href="#quick-start">
+            <span>立即开始</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+            </svg>
+          </a>
+        </div>
+
+        <div class="install-strip">
+          <div class="install-inline" aria-label="安装命令">
+            <div class="install-cmd">
+              <span class="install-prompt" aria-hidden="true">$</span>
+              <code id="hero-install">curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh</code>
+            </div>
+            <button class="copy-btn" type="button" data-copy="#hero-install">复制</button>
+          </div>
+
+          <div class="install-links">
+            <a class="text-link" href="docs/">阅读文档</a>
+            <a class="text-link" href="https://github.com/jiacai2050/menshen">查看源码</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="site-main">
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-header">
+            <h2 class="section-title">流量必经之路</h2>
+            <p class="section-note">密钥、路由、会话，尽在一个本地 Go 二进制。</p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-cell">
+              <h3>密钥不出门。</h3>
+              <p>所有 provider 凭证只存放在本地一份 TOML 配置里。客户端只会看到你的本地网关 token，任何数据都不离开本机。</p>
+            </article>
+            <article class="feature-cell">
+              <h3>路由自愈。</h3>
+              <p>glob 模式把每个模型发往带权重的主 provider 和冷备。错误和 429 在客户端察觉之前就完成重试或对冲。</p>
+            </article>
+            <article class="feature-cell">
+              <h3>会话随你走。</h3>
+              <p>从 Claude Code、Cursor 或任何 SDK 的流量中重建完整对话。导出为 Markdown 或 JSON，换一个 Agent 接着聊。</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="section">
+        <div class="container">
+          <div class="arch-layout">
+            <div class="arch-copy">
+              <h2 class="section-title">应用与云端之间，安静的一层</h2>
+              <p>
+                客户端继续使用熟悉的 OpenAI 或 Anthropic API。menshen 负责 provider 凭证、模型改写、权重路由、重试、日志和响应复用，而控制面始终留在你的机器上。
+              </p>
+            </div>
+
+            <div class="flow-board" aria-label="请求流程图">
+              <div class="flow-node is-client">
+                <h3>你的客户端</h3>
+                <p>SDK · curl · CLI Agent</p>
+              </div>
+              <div class="flow-edge is-left" aria-hidden="true">
+                <span>API</span>
+                <span class="flow-edge-arrow">→</span>
+              </div>
+              <div class="flow-node is-gateway">
+                <h3>menshen</h3>
+                <p>鉴权注入 · 权重路由 · 容灾 · 缓存 · 模型改写</p>
+              </div>
+              <div class="flow-edge is-right" aria-hidden="true">
+                <span>转发</span>
+                <span class="flow-edge-arrow">→</span>
+              </div>
+              <div class="flow-node is-provider">
+                <h3>上游 Provider</h3>
+                <p>OpenAI · Claude · DeepSeek · 兼容 API</p>
+              </div>
+              <div class="flow-edge is-down" aria-hidden="true">
+                <span>审计 + 缓存</span>
+                <span class="flow-edge-arrow">↓</span>
+              </div>
+              <div class="flow-node is-storage">
+                <h3>本地 SQLite</h3>
+                <p>请求日志 · token 用量 · 缓存响应</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="dashboard" class="section">
+        <div class="container">
+          <div class="dashboard-head">
+            <div>
+              <h2 class="section-title">看清每个请求，守住每个秘密。</h2>
+              <p class="section-note" style="margin-top: 0.45rem;">
+                内嵌仪表盘把本地 SQLite 日志变成流量、模型、缓存命中率和 token 用量的清晰视图。无需账号，无遥测，无 CDN 请求。
+              </p>
+              <p class="dashboard-meta">用量趋势 · 审计日志 · Agent 会话 · 路由测试器 · 离线可用</p>
+            </div>
+
+            <div class="segmented" role="tablist" aria-label="仪表盘截图">
+              <button type="button" class="segmented-tab" role="tab" aria-selected="true" tabindex="0" aria-controls="shot-overview" data-shot-tab="shot-overview">
+                总览
+              </button>
+              <button type="button" class="segmented-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-logs" data-shot-tab="shot-logs">
+                审计日志
+              </button>
+              <button type="button" class="segmented-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-sessions" data-shot-tab="shot-sessions">
+                会话
+              </button>
+              <button type="button" class="segmented-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="shot-routes" data-shot-tab="shot-routes">
+                路由测试器
+              </button>
+            </div>
+          </div>
+
+          <div class="preview-frame">
+            <div class="preview-bar">
+              <span>门神 menshen / Dashboard</span>
+              <span id="shot-caption">总览与模型分布</span>
+            </div>
+            <figure class="preview-panel" id="shot-overview" role="tabpanel">
+              <img src="screenshot/overview.webp" alt="menshen 仪表盘：总请求数、缓存命中率、每日用量趋势与模型分布" />
+            </figure>
+            <figure class="preview-panel" id="shot-logs" role="tabpanel" hidden>
+              <img src="screenshot/logs.webp" alt="menshen 审计日志：时间戳、模型、HTTP 状态、请求/响应预览与 token 数" loading="lazy" />
+            </figure>
+            <figure class="preview-panel" id="shot-sessions" role="tabpanel" hidden>
+              <img src="screenshot/sessions.webp" alt="menshen 会话工作区：Coding Agent 对话时间线，含工具调用与导出操作" loading="lazy" />
+            </figure>
+            <figure class="preview-panel" id="shot-routes" role="tabpanel" hidden>
+              <img src="screenshot/route-tester.webp" alt="menshen 路由测试器：对模型名演练路由规则，展示主备目标" loading="lazy" />
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="quick-start" class="section">
+        <div class="container">
+          <div class="section-header">
+            <h2 class="section-title">四步跑起来</h2>
+            <p class="section-note">密钥放在本地 TOML 文件里，把任何 OpenAI 或 Anthropic SDK 指向 localhost。</p>
+          </div>
+
+          <ol class="steps-grid">
+            <li class="step-item">
+              <div>
+                <div class="step-top">
+                  <span class="step-num tabular">第 1 步</span>
+                  <button class="copy-btn" type="button" data-copy="#cmd-1">复制</button>
+                </div>
+                <h3 class="step-title">安装</h3>
+              </div>
+              <pre class="step-code"><code id="cmd-1">curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh</code></pre>
+              <p class="step-note">也可以克隆仓库后运行 <code>make build</code> 从源码构建。</p>
+            </li>
+
+            <li class="step-item">
+              <div>
+                <div class="step-top">
+                  <span class="step-num tabular">第 2 步</span>
+                  <button class="copy-btn" type="button" data-copy="#cmd-2">复制</button>
+                </div>
+                <h3 class="step-title">配置</h3>
+              </div>
+              <pre class="step-code"><code id="cmd-2">menshen -gen-config &gt; ~/.config/menshen/config.toml</code></pre>
+              <p class="step-note">填入上游 provider 的 API 密钥，以及可选的模型路由。</p>
+            </li>
+
+            <li class="step-item">
+              <div>
+                <div class="step-top">
+                  <span class="step-num tabular">第 3 步</span>
+                  <button class="copy-btn" type="button" data-copy="#cmd-3">复制</button>
+                </div>
+                <h3 class="step-title">启动</h3>
+              </div>
+              <pre class="step-code"><code id="cmd-3">menshen -config ~/.config/menshen/config.toml</code></pre>
+              <p class="step-note">API 代理运行在 :8080，内嵌仪表盘在 localhost:8081。</p>
+            </li>
+
+            <li class="step-item">
+              <div>
+                <div class="step-top">
+                  <span class="step-num tabular">第 4 步</span>
+                  <button class="copy-btn" type="button" data-copy="#cmd-4">复制</button>
+                </div>
+                <h3 class="step-title">接入</h3>
+              </div>
+              <pre class="step-code"><code id="cmd-4">base_url = "http://localhost:8080"</code></pre>
+              <p class="step-note">把任何 OpenAI 或 Anthropic 兼容的 SDK、CLI 或编辑器插件指向代理。</p>
+            </li>
+          </ol>
+
+          <div class="steps-footer">
+            <p class="steps-footer-note">需要完整 TOML 选项、模型路由规则或后台服务部署？</p>
+            <a class="btn-primary" href="docs/getting-started.html">
+              <span>更多见文档</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+              </svg>
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span class="tabular">&copy; 2026 menshen · 门神</span>
+        <div class="footer-links">
+          <span>Go 构建 · SQLite 驱动</span>
+          <a href="docs/">文档</a>
+          <a href="https://github.com/jiacai2050/menshen">GitHub 开源</a>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      (() => {
+        const root = document.documentElement;
+        const THEME_KEY = "menshen-theme";
+        const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+
+        const getSystemTheme = () => (darkMedia.matches ? "dark" : "light");
+
+        const getSavedTheme = () => {
+          try {
+            const saved = localStorage.getItem(THEME_KEY);
+            if (saved === "light" || saved === "dark") return saved;
+          } catch (_) {}
+          return null;
+        };
+
+        const syncToggleLabel = (effectiveTheme) => {
+          const btn = document.getElementById("theme-toggle");
+          if (btn) {
+            const next = effectiveTheme === "dark" ? "light" : "dark";
+            const label = next === "dark" ? "切换到深色主题" : "切换到浅色主题";
+            btn.setAttribute("aria-label", label);
+            btn.setAttribute("title", label);
+          }
+        };
+
+        const applyTheme = (savedTheme) => {
+          if (savedTheme === "light" || savedTheme === "dark") {
+            root.setAttribute("data-theme", savedTheme);
+            syncToggleLabel(savedTheme);
+          } else {
+            root.removeAttribute("data-theme");
+            syncToggleLabel(getSystemTheme());
+          }
+        };
+
+        applyTheme(getSavedTheme());
+
+        darkMedia.addEventListener("change", () => {
+          if (!getSavedTheme()) applyTheme(null);
+        });
+
+        const toggle = document.getElementById("theme-toggle");
+        if (toggle) {
+          toggle.addEventListener("click", () => {
+            const effective = root.getAttribute("data-theme") || getSystemTheme();
+            const next = effective === "dark" ? "light" : "dark";
+            if (next === getSystemTheme()) {
+              applyTheme(null);
+              try {
+                localStorage.removeItem(THEME_KEY);
+              } catch (_) {}
+            } else {
+              applyTheme(next);
+              try {
+                localStorage.setItem(THEME_KEY, next);
+              } catch (_) {}
+            }
+          });
+        }
+
+        // Scroll header separation
+        const nav = document.getElementById("site-nav");
+        if (nav) {
+          const syncNav = () => nav.classList.toggle("is-scrolled", window.scrollY > 24);
+          syncNav();
+          window.addEventListener("scroll", syncNav, { passive: true });
+        }
+
+        // Dashboard screenshot tabs
+        const shotTabs = Array.from(document.querySelectorAll("[data-shot-tab]"));
+        const shotPanels = Array.from(document.querySelectorAll(".preview-panel"));
+        const shotCaption = document.getElementById("shot-caption");
+        const captions = {
+          "shot-overview": "总览与模型分布",
+          "shot-logs": "审计日志与 token 用量",
+          "shot-sessions": "Agent 会话时间线",
+          "shot-routes": "路由测试器演练",
+        };
+
+        const activateShot = (tab) => {
+          const id = tab.dataset.shotTab;
+          shotTabs.forEach((t) => {
+            const active = t === tab;
+            t.setAttribute("aria-selected", String(active));
+            t.setAttribute("tabindex", active ? "0" : "-1");
+          });
+          shotPanels.forEach((panel) => {
+            panel.hidden = panel.id !== id;
+          });
+          if (shotCaption && captions[id]) {
+            shotCaption.textContent = captions[id];
+          }
+        };
+
+        shotTabs.forEach((tab, index) => {
+          tab.addEventListener("click", () => activateShot(tab));
+          tab.addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            event.preventDefault();
+            const step = event.key === "ArrowRight" ? 1 : -1;
+            const next = shotTabs[(index + step + shotTabs.length) % shotTabs.length];
+            next.focus();
+            activateShot(next);
+          });
+        });
+
+        // Copy command buttons
+        document.querySelectorAll("[data-copy]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const el = document.querySelector(btn.getAttribute("data-copy"));
+            if (!el || !navigator.clipboard) return;
+            navigator.clipboard
+              .writeText(el.textContent.trim())
+              .then(() => {
+                const orig = btn.textContent;
+                btn.textContent = "已复制";
+                window.setTimeout(() => {
+                  btn.textContent = orig;
+                }, 1400);
+              })
+              .catch(() => {});
+          });
+        });
+
+        // Language toggle: manual choice overrides browser-language auto-selection.
+        const langBtn = document.getElementById("lang-toggle");
+        if (langBtn) {
+          langBtn.addEventListener("click", () => {
+            const here = location.pathname.endsWith("index.zh.html") ? "zh" : "en";
+            const next = here === "zh" ? "en" : "zh";
+            try {
+              localStorage.setItem("menshen-lang", next);
+            } catch (_) {}
+            const target = next === "zh" ? "index.zh.html" : "index.html";
+            location.href = new URL(target, location.href).href + location.search + location.hash;
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>
