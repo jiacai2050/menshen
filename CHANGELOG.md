@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Documentation: corrected provider `base_url` examples and client paths. The gateway is the client's base URL: OpenAI clients call `/chat/completions` (upstream base includes `/v1`), Anthropic clients call `/v1/messages` (upstream base omits `/v1`). Dual-protocol upstreams such as OpenRouter are now documented as one provider entry per protocol.
+
 ## v1.6.0 (2026-12-12)
 
 ### Breaking Changes

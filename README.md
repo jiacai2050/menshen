@@ -74,21 +74,29 @@ base_url = "https://api.deepseek.com"
 api_key = "${DEEPSEEK_API_KEY}"
 
 [providers.claude]
-base_url = "https://api.anthropic.com/v1"
+base_url = "https://api.anthropic.com"
 api_key = "${ANTHROPIC_API_KEY}"
 capabilities = ["anthropic-messages"]
 
 [providers.openrouter]
 base_url = "https://openrouter.ai/api/v1"
 api_key = "${OPENROUTER_API_KEY}"
-capabilities = ["openai-completions", "anthropic-messages"]
+capabilities = ["openai-completions"]
+
+[providers.openrouter-claude]
+base_url = "https://openrouter.ai/api"
+api_key = "${OPENROUTER_API_KEY}"
+capabilities = ["anthropic-messages"]
 
 [model_routes]
-"gpt-*"      = [{ provider = "openai" }]
+"gpt-*"      = [
+  { provider = "openai", weight = 8 },
+  { provider = "openrouter", model = "openai/$0", weight = 2 }, # 80/20 traffic split
+]
 "deepseek-*" = [{ provider = "deepseek" }]
 "claude-*"   = [
   { provider = "claude" },
-  { provider = "openrouter", model = "anthropic/$0", weight = 0 }, # cold standby: tried only on failure
+  { provider = "openrouter-claude", model = "anthropic/$0", weight = 0 }, # cold standby: tried only on failure
 ]
 ```
 
@@ -104,7 +112,7 @@ Point any OpenAI or Anthropic client / agent to `http://localhost:8080`:
 
 ```bash
 # OpenAI Chat Completions
-curl http://localhost:8080/v1/chat/completions \
+curl http://localhost:8080/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer your-auth-token" \
   -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "Hello!"}]}'

@@ -44,7 +44,7 @@ api_key = "${OPENAI_API_KEY}"
 [providers.openrouter]
 base_url = "https://openrouter.ai/api/v1"
 api_key = "${OPENROUTER_API_KEY}"
-capabilities = ["openai-completions", "anthropic-messages"]
+capabilities = ["openai-completions"]
 proxy = "http://127.0.0.1:7890"
 timeout = "2m"
 
@@ -98,6 +98,8 @@ Each provider defines an upstream connection and its credentials. `<name>` must 
 | `proxy` | `string` | Optional HTTP/HTTPS/SOCKS5 proxy URL for this provider (supports `${ENV}`); empty uses standard `HTTP_PROXY`/`HTTPS_PROXY` env vars | `""` |
 | `timeout` | `string` | Request timeout for this provider as a duration string (`"120s"`, `"2m"`, `"1h30m"`); `"0s"` = no timeout | `"300s"` |
 | `capabilities` | `[]string` | Supported API protocol capabilities: `"openai-completions"`, `"anthropic-messages"` | `["openai-completions"]` |
+
+**Path convention.** The client request path is appended to `base_url` as-is, and the gateway acts as the client's base URL. OpenAI SDKs send `/chat/completions`, so OpenAI-compatible bases include `/v1`. Anthropic SDKs and Claude Code send `/v1/messages`, so Anthropic bases omit it (e.g. `https://api.anthropic.com`). Dual-protocol upstreams like OpenRouter need one provider entry per protocol: `https://openrouter.ai/api/v1` with `openai-completions`, and `https://openrouter.ai/api` with `anthropic-messages`.
 
 ### `[model_routes]`
 

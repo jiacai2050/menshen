@@ -36,14 +36,21 @@ api_key = "${OPENAI_API_KEY}"  # supports ${ENV}
 
 # Native Anthropic Claude provider
 # [providers.claude]
-# base_url = "https://api.anthropic.com/v1"
+# base_url = "https://api.anthropic.com"
 # api_key = "${ANTHROPIC_API_KEY}"
 # capabilities = ["anthropic-messages"]
 
 # [providers.openrouter]
 # base_url = "https://openrouter.ai/api/v1"
 # api_key = "${OPENROUTER_API_KEY}"
-# capabilities = ["openai-completions", "anthropic-messages"]
+# capabilities = ["openai-completions"]
+
+# Anthropic protocol traffic (Claude Code sends /v1/messages) needs a separate
+# entry whose base_url omits /v1:
+# [providers.openrouter-claude]
+# base_url = "https://openrouter.ai/api"
+# api_key = "${OPENROUTER_API_KEY}"
+# capabilities = ["anthropic-messages"]
 
 # Model routing & mapping rules (optional when only 1 provider is configured;
 # required when multiple providers are configured).

@@ -77,7 +77,7 @@ Point any OpenAI-compatible or Anthropic-compatible client to `http://localhost:
 ### OpenAI clients (`curl` and Python SDK)
 
 ```bash
-curl http://localhost:8080/v1/chat/completions \
+curl http://localhost:8080/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer your-auth-token" \
   -d '{
@@ -90,7 +90,7 @@ curl http://localhost:8080/v1/chat/completions \
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="http://localhost:8080/v1",
+    base_url="http://localhost:8080",
     api_key="your-auth-token",  # Matches [auth].token when auth.enable = true
 )
 

@@ -997,7 +997,7 @@
 
         <div class="hero-bar">
           <p class="hero-summary" data-i18n="hero.summary">
-            A local-first AI gateway in one Go binary. Keys stay local, routing fails over on its own, and agent sessions follow you across tools.
+            A local-first AI gateway in one Go binary.
           </p>
 
           <a class="btn-primary" href="#quick-start">
@@ -1024,21 +1024,21 @@
       <section id="features" class="section">
         <div class="container">
           <div class="section-header">
-            <h2 class="section-title" data-i18n="features.title">Everything in the Path</h2>
+            <h2 class="section-title" data-i18n="features.title">Core features</h2>
             <p class="section-note" data-i18n="features.note">Keys, routing, and sessions in a single local Go binary.</p>
           </div>
 
           <div class="feature-grid">
             <article class="feature-cell">
-              <h3 data-i18n="features.keys.title">Your keys stay home.</h3>
+              <h3 data-i18n="features.keys.title">Centralized key management</h3>
               <p data-i18n="features.keys.body">All provider credentials live in one local TOML config. Clients only ever see your local gateway token. Nothing leaves your machine.</p>
             </article>
             <article class="feature-cell">
-              <h3 data-i18n="features.routing.title">Routing that heals itself.</h3>
+              <h3 data-i18n="features.routing.title">Model routing with weighted failover</h3>
               <p data-i18n="features.routing.body">Glob patterns send each model to weighted primaries and cold standbys. Errors and 429s are retried or hedged before your client notices.</p>
             </article>
             <article class="feature-cell">
-              <h3 data-i18n="features.sessions.title">Sessions that follow you.</h3>
+              <h3 data-i18n="features.sessions.title">Session sync across agents</h3>
               <p data-i18n="features.sessions.body">Full conversations rebuilt from Claude Code, Cursor, or any SDK traffic. Export as Markdown or JSON and continue in a different agent.</p>
             </article>
           </div>
@@ -1049,7 +1049,7 @@
         <div class="container">
           <div class="arch-layout">
             <div class="arch-copy">
-              <h2 class="section-title" data-i18n="arch.title">A Calm Layer Between Your Apps and the Cloud</h2>
+              <h2 class="section-title" data-i18n="arch.title">How it works</h2>
               <p data-i18n="arch.body">
                 Clients speak the OpenAI or Anthropic API they already know. menshen handles provider credentials, model overrides, weighted routing, retries, logging, and response reuse while keeping the control plane on your machine.
               </p>
@@ -1236,20 +1236,20 @@
             "nav.docs": "Docs",
             "hero.title1": "Your AI traffic,",
             "hero.title2": "under your control.",
-            "hero.summary": "A local-first AI gateway in one Go binary. Keys stay local, routing fails over on its own, and agent sessions follow you across tools.",
+            "hero.summary": "A local-first AI gateway in one Go binary.",
             "hero.cta": "Get started",
             "install.aria": "Install command",
             "copy": "Copy",
             "copy.done": "Copied",
-            "features.title": "Everything in the Path",
+            "features.title": "Core features",
             "features.note": "Keys, routing, and sessions in a single local Go binary.",
-            "features.keys.title": "Your keys stay home.",
+            "features.keys.title": "Centralized key management",
             "features.keys.body": "All provider credentials live in one local TOML config. Clients only ever see your local gateway token. Nothing leaves your machine.",
-            "features.routing.title": "Routing that heals itself.",
+            "features.routing.title": "Model routing with weighted failover",
             "features.routing.body": "Glob patterns send each model to weighted primaries and cold standbys. Errors and 429s are retried or hedged before your client notices.",
-            "features.sessions.title": "Sessions that follow you.",
+            "features.sessions.title": "Session sync across agents",
             "features.sessions.body": "Full conversations rebuilt from Claude Code, Cursor, or any SDK traffic. Export as Markdown or JSON and continue in a different agent.",
-            "arch.title": "A Calm Layer Between Your Apps and the Cloud",
+            "arch.title": "How it works",
             "arch.body": "Clients speak the OpenAI or Anthropic API they already know. menshen handles provider credentials, model overrides, weighted routing, retries, logging, and response reuse while keeping the control plane on your machine.",
             "flow.aria": "Request flow diagram",
             "flow.client.title": "Your clients",
@@ -1310,20 +1310,20 @@
             "nav.docs": "文档",
             "hero.title1": "你的 AI 流量，",
             "hero.title2": "尽在掌控。",
-            "hero.summary": "一个 Go 二进制实现的本地优先 AI 网关。密钥留在本机，路由自动容灾，Agent 会话随你跨工具延续。",
+            "hero.summary": "一个 Go 二进制实现的本地优先 AI 网关。",
             "hero.cta": "立即开始",
             "install.aria": "安装命令",
             "copy": "复制",
             "copy.done": "已复制",
-            "features.title": "流量必经之路",
-            "features.note": "密钥、路由、会话，尽在一个本地 Go 二进制。",
-            "features.keys.title": "密钥不出门。",
+            "features.title": "核心功能",
+            "features.note": "密钥、路由、会话，都在一个本地 Go 二进制里。",
+            "features.keys.title": "统一密钥管理",
             "features.keys.body": "所有 provider 凭证只存放在本地一份 TOML 配置里。客户端只会看到你的本地网关 token，任何数据都不离开本机。",
-            "features.routing.title": "路由自愈。",
+            "features.routing.title": "带权重容灾的模型路由",
             "features.routing.body": "glob 模式把每个模型发往带权重的主 provider 和冷备。错误和 429 在客户端察觉之前就完成重试或对冲。",
-            "features.sessions.title": "会话随你走。",
+            "features.sessions.title": "多 Agent 会话同步",
             "features.sessions.body": "从 Claude Code、Cursor 或任何 SDK 的流量中重建完整对话。导出为 Markdown 或 JSON，换一个 Agent 接着聊。",
-            "arch.title": "应用与云端之间，安静的一层",
+            "arch.title": "工作原理",
             "arch.body": "客户端继续使用熟悉的 OpenAI 或 Anthropic API。menshen 负责 provider 凭证、模型改写、权重路由、重试、日志和响应复用，而控制面始终留在你的机器上。",
             "flow.aria": "请求流程图",
             "flow.client.title": "你的客户端",
