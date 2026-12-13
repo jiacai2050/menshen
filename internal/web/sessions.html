@@ -145,6 +145,9 @@
                                 <button type="button" role="tab" :aria-selected="viewMode === 'timeline'" :class="viewMode === 'timeline' ? 'active' : ''" @click="viewMode = 'timeline'">Timeline</button>
                                 <button type="button" role="tab" :aria-selected="viewMode === 'raw'" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">JSON</button>
                             </div>
+                            <button type="button" class="btn" x-show="viewMode === 'timeline' && (selectedSession.steps?.length || 0) > 0" @click="toggleAllSteps()">
+                                <span x-text="allVisibleStepsCollapsed() ? 'Expand all' : 'Collapse all'"></span>
+                            </button>
                             <button type="button" class="btn" @click="copyPermalink()" title="Copy permalink">
                                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
@@ -186,9 +189,12 @@
                                                 <span>Context compacted, session continued</span>
                                             </div>
 
-                                            <section class="step-block">
-                                                <div class="step-meta-row">
+                                            <section class="step-block" :class="isStepCollapsed(step.request_id) ? 'is-collapsed' : ''">
+                                                <div class="step-meta-row" role="button" tabindex="0" :aria-expanded="!isStepCollapsed(step.request_id)" @click="toggleStep(step.request_id)" @keydown.enter.prevent="toggleStep(step.request_id)" @keydown.space.prevent="toggleStep(step.request_id)">
                                                     <div class="step-meta-left">
+                                                        <svg class="icon step-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                                                            <polyline points="6 9 12 15 18 9"/>
+                                                        </svg>
                                                         <span class="step-index" x-text="'Step ' + step.index"></span>
                                                         <span class="step-err-tag" x-show="step.status_code >= 400" x-text="formatStatus(step.status_code)"></span>
                                                         <span class="step-cache-tag" x-show="step.from_cache">Cache hit</span>
@@ -201,11 +207,11 @@
                                                         <span>&middot;</span>
                                                         <span x-text="formatNumber(step.total_tokens) + ' tok'"></span>
                                                         <span>&middot;</span>
-                                                        <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="step-log-link">Log &nearr;</a>
+                                                        <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="step-log-link" @click.stop>Log &nearr;</a>
                                                     </div>
                                                 </div>
 
-                                                <div class="step-flow">
+                                                <div class="step-flow" x-show="!isStepCollapsed(step.request_id)">
                                                     <!-- Incremental Input Messages -->
                                                     <template x-for="(msg, idx) in (step.new_messages || [])" :key="idx">
                                                         <div>
@@ -335,6 +341,7 @@
                 detailLoading: false,
                 viewMode: 'timeline',
                 visibleSteps: 30,
+                collapsedSteps: {},
                 copiedTarget: '',
                 _rawCacheKey: '',
                 _rawCacheVal: '',
@@ -434,6 +441,35 @@
                     return this.selectedSession.steps.slice(0, this.visibleSteps);
                 },
 
+                isStepCollapsed(id) {
+                    return !!this.collapsedSteps[id];
+                },
+
+                toggleStep(id) {
+                    if (this.collapsedSteps[id]) {
+                        delete this.collapsedSteps[id];
+                    } else {
+                        this.collapsedSteps[id] = true;
+                    }
+                },
+
+                allVisibleStepsCollapsed() {
+                    const list = this.visibleStepsList();
+                    return list.length > 0 && list.every(s => !!this.collapsedSteps[s.request_id]);
+                },
+
+                toggleAllSteps() {
+                    if (this.allVisibleStepsCollapsed()) {
+                        this.collapsedSteps = {};
+                        return;
+                    }
+                    const next = {};
+                    for (const step of (this.selectedSession?.steps || [])) {
+                        next[step.request_id] = true;
+                    }
+                    this.collapsedSteps = next;
+                },
+
                 async selectSession(id, pushState = true) {
                     if (!id) return;
                     this.activeSessionId = id;
@@ -441,6 +477,7 @@
                     this.detailLoading = true;
                     this.viewMode = 'timeline';
                     this.visibleSteps = 30;
+                    this.collapsedSteps = {};
 
                     if (pushState) {
                         const target = this.getPermalink(id);
@@ -477,6 +514,7 @@
                 clearSelection() {
                     this.activeSessionId = '';
                     this.selectedSession = null;
+                    this.collapsedSteps = {};
                     if (window.location.pathname !== '/sessions') {
                         window.history.pushState({}, '', '/sessions');
                     }

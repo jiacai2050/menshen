@@ -672,6 +672,28 @@ body.workspace-body {
     font-size: var(--text-sm);
     color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    user-select: none;
+    transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.step-meta-row:hover {
+    background: var(--bg-hover);
+}
+
+.step-block.is-collapsed .step-meta-row {
+    border-bottom-color: transparent;
+}
+
+.step-chevron {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    transition: transform 150ms var(--ease-out);
+}
+
+.step-block.is-collapsed .step-chevron {
+    transform: rotate(-90deg);
 }
 
 .step-meta-left {
