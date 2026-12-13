@@ -131,6 +131,7 @@ Full guides and architecture deep-dives are available in the **[menshen Document
 
 - [Getting Started](https://jiacai2050.github.io/menshen/docs/getting-started.html)
 - [Configuration](https://jiacai2050.github.io/menshen/docs/configuration.html)
+- [Providers](https://jiacai2050.github.io/menshen/docs/providers.html)
 - [Routing](https://jiacai2050.github.io/menshen/docs/routes.html)
 - [Failover](https://jiacai2050.github.io/menshen/docs/failover.html)
 - [Caching](https://jiacai2050.github.io/menshen/docs/caching.html)

@@ -6,6 +6,7 @@
 # User Guide
 
 - [Configuration](./configuration.md)
+- [Providers](./providers.md)
 - [Routing](./routes.md)
 - [Failover](./failover.md)
 - [Caching](./caching.md)

@@ -99,7 +99,7 @@ Each provider defines an upstream connection and its credentials. `<name>` must 
 | `timeout` | `string` | Request timeout for this provider as a duration string (`"120s"`, `"2m"`, `"1h30m"`); `"0s"` = no timeout | `"300s"` |
 | `capabilities` | `[]string` | Supported API protocol capabilities: `"openai-completions"`, `"anthropic-messages"` | `["openai-completions"]` |
 
-**Path convention.** The client request path is appended to `base_url` as-is, and the gateway acts as the client's base URL. OpenAI SDKs send `/chat/completions`, so OpenAI-compatible bases include `/v1`. Anthropic SDKs and Claude Code send `/v1/messages`, so Anthropic bases omit it (e.g. `https://api.anthropic.com`). Dual-protocol upstreams like OpenRouter need one provider entry per protocol: `https://openrouter.ai/api/v1` with `openai-completions`, and `https://openrouter.ai/api` with `anthropic-messages`.
+**Path convention.** The client request path is appended to `base_url` as-is, and the gateway acts as the client's base URL. OpenAI SDKs send `/chat/completions`, so OpenAI-compatible bases include `/v1`. Anthropic SDKs and Claude Code send `/v1/messages`, so Anthropic bases omit it (e.g. `https://api.anthropic.com`). Dual-protocol upstreams like OpenRouter need one provider entry per protocol: `https://openrouter.ai/api/v1` with `openai-completions`, and `https://openrouter.ai/api` with `anthropic-messages`. Ready-to-use `base_url` values for common vendors are listed in [Providers](./providers.md).
 
 ### `[model_routes]`
 

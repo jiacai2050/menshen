@@ -131,6 +131,7 @@ curl http://localhost:8080/v1/messages \
 
 - [快速上手](https://jiacai2050.github.io/menshen/docs/getting-started.html)
 - [配置](https://jiacai2050.github.io/menshen/docs/configuration.html)
+- [厂商配置](https://jiacai2050.github.io/menshen/docs/providers.html)
 - [路由](https://jiacai2050.github.io/menshen/docs/routes.html)
 - [容灾](https://jiacai2050.github.io/menshen/docs/failover.html)
 - [缓存](https://jiacai2050.github.io/menshen/docs/caching.html)
