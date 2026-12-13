@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**menshen** is a local-first AI gateway written in Go: one binary, one SQLite file. Your keys and traffic never leave your machine.
+A local-first AI gateway in one Go binary.
 
-Built for coding-agent workflows: unified credentials, model routing with weighted failover, zero-token response caching, and automatic reconstruction of agent sessions from stateless HTTP traffic.
+Built for coding-agent workflows: centralized key management, model routing with weighted failover, and session sync across agents.
 
 **[Website](https://jiacai2050.github.io/menshen/)** · **[Documentation](https://jiacai2050.github.io/menshen/docs/)**
 

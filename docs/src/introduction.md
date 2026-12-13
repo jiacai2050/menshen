@@ -1,6 +1,6 @@
 # Introduction
 
-menshen (门神) is a local-first AI gateway written in Go: one binary, one SQLite file. It keeps your keys local, routes and fails over automatically, and lets agent sessions travel between tools.
+menshen (门神) is a local-first AI gateway in one Go binary. Keys stay local, routing fails over on its own, and agent sessions follow you across tools.
 
 > Landing page: <https://jiacai2050.github.io/menshen/>  
 > Source code: <https://github.com/jiacai2050/menshen>

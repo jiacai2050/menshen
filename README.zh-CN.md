@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-**menshen（门神）** 是一个用 Go 编写的本地优先 AI 网关：一个二进制，一个 SQLite 文件。你的密钥和流量永不离开本机。
+一个 Go 二进制实现的本地优先 AI 网关。
 
-专为 Coding Agent 工作流打造：统一凭证管理、带权重容灾的模型路由、零 token 响应缓存，以及从无状态 HTTP 流量中自动重建 Agent 会话。
+面向 Coding Agent 工作流：统一密钥管理，带权重容灾的模型路由，多 Agent 会话同步。
 
 **[官网](https://jiacai2050.github.io/menshen/)** · **[文档](https://jiacai2050.github.io/menshen/docs/)**
 
@@ -33,7 +33,7 @@ flowchart LR
 
 ## 亮点
 
-- **Key 集中管理**：所有上游密钥只存放在本地一份 `config.toml` 里；客户端只会看到本地网关 token（也可以透传自己的密钥）。密钥不出本机，不经过任何第三方云代理。
+- **Key 集中管理**：所有上游密钥只存放在本地一份 `config.toml` 里，不经过任何第三方云代理；客户端只会看到本地网关 token（也可以透传自己的密钥）。
 - **自动路由与容灾**：用 glob 模式把模型路由到带权重的主 provider 和冷备 provider，支持模型名改写、错误与 `429` 限流时的重试和请求对冲——在你的客户端感知到失败之前完成切换。
 - **会话跨 Agent 同步**：Claude Code、Cursor 或任何 OpenAI/Anthropic SDK 的流量会被重建成完整会话时间线：每一轮对话、工具调用、重试、上下文压缩。导出为 Markdown/JSON，换一个 Agent 接着聊。
 
