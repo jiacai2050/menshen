@@ -42,16 +42,33 @@ type StreamAuditor interface {
 }
 
 var defaultProtocolRoutes = map[string]Protocol{
-	"/chat/completions":    &OpenAIProtocol{},
-	"/responses":           &OpenAIProtocol{},
-	"/v1/chat/completions": &OpenAIProtocol{},
-	"/v1/responses":        &OpenAIProtocol{},
-	"/v1/messages":         &AnthropicProtocol{},
-	"/messages":            &AnthropicProtocol{},
+	"/chat/completions": &OpenAIProtocol{},
+	"/responses":        &OpenAIProtocol{},
+	"/v1/messages":      &AnthropicProtocol{},
+}
+
+// defaultModelRoutedPaths are non-audited, non-cached endpoints that still
+// route by request body "model" (with model rewriting and failover).
+var defaultModelRoutedPaths = map[string]Protocol{
+	"/embeddings":               &OpenAIProtocol{},
+	"/v1/messages/count_tokens": &AnthropicProtocol{},
+}
+
+var defaultPassthroughRoutes = map[string]string{
+	"/models": CapOpenAICompletions,
 }
 
 func findProtocol(path string) Protocol {
 	return defaultProtocolRoutes[path]
+}
+
+func findModelRoutedProtocol(path string) Protocol {
+	return defaultModelRoutedPaths[path]
+}
+
+func findPassthroughCapability(path string) (string, bool) {
+	capName, ok := defaultPassthroughRoutes[path]
+	return capName, ok
 }
 
 type decodedBodyPreparer interface {

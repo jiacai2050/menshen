@@ -60,9 +60,8 @@ type weightedPool struct {
 type modelRouter struct {
 	exact     map[string]*compiledRoute
 	wildcards []*compiledRoute
-	// passthrough holds per-capability provider pools for non-audited paths
-	// (e.g. /v1/models, /v1/messages/count_tokens). Key "" is the fallback
-	// pool containing every referenced positive-weight provider.
+	// passthrough holds per-capability provider pools for allowlisted
+	// passthrough endpoints (e.g. /models).
 	passthrough map[string]weightedPool
 }
 
@@ -260,13 +259,13 @@ func sortCompiledTargets(targets []compiledTarget) {
 	})
 }
 
-// initPassthroughPool precomputes provider pools for passthrough requests.
-// For each capability, the "*" catch-all rule's capability-compatible targets
-// are preferred (keeping their weights); otherwise every positive-weight
-// provider referenced by any rule that supports the capability is used with
-// equal weight. The "" key holds all referenced providers as a last resort.
+// initPassthroughPool precomputes per-capability provider pools for allowlisted
+// passthrough requests. For each capability, the "*" catch-all rule's
+// capability-compatible targets are preferred (keeping their weights);
+// otherwise every positive-weight provider referenced by any rule that supports
+// the capability is used with equal weight.
 func (r *modelRouter) initPassthroughPool() {
-	r.passthrough = make(map[string]weightedPool, 3)
+	r.passthrough = make(map[string]weightedPool, 2)
 
 	var catchAll *compiledRoute
 	for _, route := range r.wildcards {
@@ -320,24 +319,17 @@ func (r *modelRouter) initPassthroughPool() {
 			r.passthrough[capName] = pool
 		}
 	}
-
-	r.passthrough[""] = equalPool(func(ProviderConfig) bool { return true })
 }
 
-// pickPassthroughProvider selects a provider for a non-audited path, preferring
-// providers whose capability matches the path's protocol family so that e.g.
-// /v1/messages/count_tokens never lands on an OpenAI-only upstream.
-func (r *modelRouter) pickPassthroughProvider(path string) ProviderConfig {
-	capName := CapOpenAICompletions
-	if isAnthropicPath(path) {
-		capName = CapAnthropicMessages
-	}
+// pickPassthroughProvider selects a provider whose capability matches capName.
+// Returns false when no referenced positive-weight provider supports capName.
+func (r *modelRouter) pickPassthroughProvider(capName string) (ProviderConfig, bool) {
 	pool, ok := r.passthrough[capName]
-	if !ok {
-		pool = r.passthrough[""]
+	if !ok || len(pool.targets) == 0 {
+		return ProviderConfig{}, false
 	}
 	idx := pickWeightedTargetIndex(pool.targets, pool.totalWeight)
-	return pool.targets[idx].provider
+	return pool.targets[idx].provider, true
 }
 
 func (r *modelRouter) match(requestedModel string) (*compiledRoute, []string, bool) {
@@ -511,7 +503,7 @@ type RouteSimulatedTarget struct {
 func (g *Gateway) SimulateRoute(path, requestedModel string) RouteSimulation {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		path = "/v1/chat/completions"
+		path = "/chat/completions"
 	}
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
@@ -526,11 +518,20 @@ func (g *Gateway) SimulateRoute(path, requestedModel string) RouteSimulation {
 
 	sim.EffectivePath = path
 
-	capName := CapOpenAICompletions
-	if proto := findProtocol(path); proto != nil {
-		capName = proto.Name()
-	} else if isAnthropicPath(path) {
-		capName = CapAnthropicMessages
+	var capName string
+	switch {
+	case findProtocol(path) != nil:
+		capName = findProtocol(path).Name()
+	case findModelRoutedProtocol(path) != nil:
+		capName = findModelRoutedProtocol(path).Name()
+	default:
+		if passthroughCap, ok := findPassthroughCapability(path); ok {
+			capName = passthroughCap
+		} else {
+			sim.StatusCode = http.StatusNotFound
+			sim.Error = fmt.Sprintf("unsupported endpoint %q", path)
+			return sim
+		}
 	}
 	sim.Capability = capName
 

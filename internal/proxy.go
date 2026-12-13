@@ -257,7 +257,21 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 
 	proto := findProtocol(r.URL.Path)
 	if proto == nil {
-		g.proxyPassthrough(w, r, g.router.pickPassthroughProvider(r.URL.Path))
+		if routedProto := findModelRoutedProtocol(r.URL.Path); routedProto != nil {
+			g.proxyModelRouted(w, r, routedProto)
+			return
+		}
+		capName, ok := findPassthroughCapability(r.URL.Path)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		provider, ok := g.router.pickPassthroughProvider(capName)
+		if !ok {
+			http.Error(w, fmt.Sprintf("no provider configured with capability %q", capName), http.StatusServiceUnavailable)
+			return
+		}
+		g.proxyPassthrough(w, r, provider)
 		return
 	}
 
@@ -318,7 +332,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Non-stream: try primary target, failover to remaining targets on failure
-	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, &requestLog, candidates, meta, proto)
+	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, &requestLog, candidates, meta, proto, g.cfg.Cache.Enable)
 	if resp == nil {
 		g.respondBadGateway(w, r, requestLog, err)
 		return
@@ -374,7 +388,7 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBody []byte, fields requestFields, fieldsOK bool, meta RequestMeta, requestLog *RequestLog, candidates []routeCandidate, proto Protocol) {
-	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, requestLog, candidates, meta, proto)
+	resp, meta, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, requestLog, candidates, meta, proto, g.cfg.Cache.Enable)
 	if resp == nil {
 		g.respondBadGateway(w, r, *requestLog, err)
 		return
@@ -838,6 +852,74 @@ func (g *Gateway) handleAssets(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(content)
 }
 
+func (g *Gateway) proxyModelRouted(w http.ResponseWriter, r *http.Request, proto Protocol) {
+	startedAt := time.Now()
+
+	requestBody, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		return
+	}
+
+	fields, fieldsOK := decodeJSONObject(requestBody)
+	var requestedModel string
+	if fieldsOK {
+		requestedModel, _ = fields.values["model"].(string)
+	}
+	if strings.TrimSpace(requestedModel) == "" {
+		http.Error(w, "model is required", http.StatusBadRequest)
+		return
+	}
+
+	candidates, status, err := g.router.resolveCandidates(proto.Name(), requestedModel)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+
+	meta, err := prepareProtocolBody(proto, r.URL.Path, requestBody, fields, fieldsOK, candidates[0].modelOverride, false)
+	if err != nil {
+		logError("failed to analyze request: %v", err)
+		meta = RequestMeta{EffectiveBody: requestBody}
+	}
+
+	requestLog := RequestLog{
+		ID:          newRequestID(),
+		CreatedAt:   startedAt,
+		Path:        r.URL.Path,
+		Model:       meta.EffectiveModel,
+		Provider:    candidates[0].provider.Name,
+		RequestBody: meta.EffectiveBody,
+	}
+
+	resp, _, err := g.forwardWithFailover(r, requestBody, fields, fieldsOK, &requestLog, candidates, meta, proto, false)
+	if resp == nil {
+		duration := time.Since(startedAt)
+		logError("[%s] [%s] [%d] %s %s (%.3fs): %s", requestLog.ID, requestLog.Provider, http.StatusBadGateway, r.Method, r.URL.String(), duration.Seconds(), failureCause(err))
+		http.Error(w, "upstream request failed", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	copyResponseHeaders(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+
+	var respSrc io.Reader = resp.Body
+	var respBuf bytes.Buffer
+	if g.cfg.Verbose {
+		respSrc = io.TeeReader(resp.Body, &respBuf)
+	}
+	if _, err := io.Copy(w, respSrc); err != nil {
+		logError("[%s] [%s] response copy failed: %v", requestLog.ID, requestLog.Provider, err)
+	}
+	if g.cfg.Verbose && respBuf.Len() > 0 {
+		logDebug("[%s] [%s] Response Body: %s", requestLog.ID, requestLog.Provider, respBuf.Bytes())
+	}
+
+	duration := time.Since(startedAt)
+	logInfo("[%s] [%s] [%d] %s %s (%.3fs)", requestLog.ID, requestLog.Provider, resp.StatusCode, r.Method, r.URL.String(), duration.Seconds())
+}
+
 func (g *Gateway) proxyPassthrough(w http.ResponseWriter, r *http.Request, provider ProviderConfig) {
 	startedAt := time.Now()
 	var reqBody io.Reader = r.Body
@@ -944,6 +1026,7 @@ func (g *Gateway) forwardWithFailover(
 	candidates []routeCandidate,
 	primaryMeta RequestMeta,
 	proto Protocol,
+	cacheEnabled bool,
 ) (*http.Response, RequestMeta, error) {
 	var (
 		lastHTTP *attemptResult
@@ -959,7 +1042,7 @@ func (g *Gateway) forwardWithFailover(
 				break
 			}
 			var err error
-			meta, err = prepareProtocolBody(proto, r.URL.Path, requestBody, fields, fieldsOK, cand.modelOverride, g.cfg.Cache.Enable)
+			meta, err = prepareProtocolBody(proto, r.URL.Path, requestBody, fields, fieldsOK, cand.modelOverride, cacheEnabled)
 			if err != nil {
 				logError("failed to analyze request for failover provider: %v", err)
 				meta = RequestMeta{EffectiveBody: requestBody}
@@ -1091,19 +1174,17 @@ func maskHeaderValue(name, value string) string {
 	return maskSecret(value)
 }
 
-func isAnthropicPath(path string) bool {
-	p := strings.TrimPrefix(path, "/v1")
-	return p == "/messages" || strings.HasPrefix(p, "/messages/") ||
-		p == "/complete" || strings.HasPrefix(p, "/complete/")
-}
-
 func (g *Gateway) applyProviderHeaders(headers http.Header, provider ProviderConfig, path string) {
 	proto := findProtocol(path)
+	if proto == nil {
+		proto = findModelRoutedProtocol(path)
+	}
 	if proto != nil {
 		proto.ApplyHeaders(headers, provider)
 	} else if provider.APIKey != "" {
 		// Passthrough path with provider API key configured
-		if isAnthropicPath(path) || (provider.HasCapability(CapAnthropicMessages) && !provider.HasCapability(CapOpenAICompletions)) {
+		passthroughCap, _ := findPassthroughCapability(path)
+		if passthroughCap == CapAnthropicMessages || (provider.HasCapability(CapAnthropicMessages) && !provider.HasCapability(CapOpenAICompletions)) {
 			// Anthropic target: requires x-api-key and rejects standard Authorization header
 			headers.Del(authHeaderName)
 			headers.Set("x-api-key", provider.APIKey)

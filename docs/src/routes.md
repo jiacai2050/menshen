@@ -46,7 +46,7 @@ With this config:
 
 > Single-provider shortcut: with only one `[providers.<name>]`, you can omit `[model_routes]`; `menshen` routes `"*"` to that provider.
 >
-> To dry-run a model name against your live rules without upstream traffic, use the dashboard's Route Tester (`http://localhost:8081/routes`) or `GET /__report/route-test?model=<name>&path=/v1/chat/completions`. Both show the winning pattern, `*` captures, rewritten model, and primary/standby targets.
+> To dry-run a model name against your live rules without upstream traffic, use the dashboard's Route Tester (`http://localhost:8081/routes`) or `GET /__report/route-test?model=<name>&path=/chat/completions`. Both show the winning pattern, `*` captures, rewritten model, and primary/standby targets.
 
 ![Route Tester](../screenshot/route-tester.webp)
 
@@ -131,19 +131,29 @@ All templates are validated at startup (for example, using `$2` when the pattern
 
 Positive-weight targets split traffic proportionally (`weight / sum(positive_weights)`); zero-weight targets are tried only during [Failover](./failover.md), after all positive-weight targets fail. Every rule must have at least one target with `weight > 0`.
 
-## 3. Protocol capabilities
+## 3. Supported endpoints & protocol capabilities
 
-One `menshen` port handles both OpenAI and Anthropic APIs. Each provider declares which protocol families it accepts via `capabilities`:
+`menshen` only forwards requests matching the exact paths below. Any other path returns `404 Not Found`.
 
-| Capability | Endpoints | Upstream Auth Handling |
-| :--- | :--- | :--- |
-| `"openai-completions"` *(default)* | `/chat/completions`, `/v1/chat/completions`, `/responses`, `/v1/responses` | Sets `Authorization: Bearer <api_key>` (or passes the client header through when `api_key` is empty). |
-| `"anthropic-messages"` | `/messages`, `/v1/messages` | Strips `Authorization`, sets `x-api-key: <api_key>`, and defaults `anthropic-version: 2023-06-01`. |
+| Path | Capability | Routing | Cache & Audit |
+| :--- | :--- | :--- | :--- |
+| `/chat/completions` | `openai-completions` | `model_routes` + model rewrite + failover | Yes |
+| `/responses` | `openai-completions` | `model_routes` + model rewrite + failover | Yes |
+| `/v1/messages` | `anthropic-messages` | `model_routes` + model rewrite + failover | Yes |
+| `/embeddings` | `openai-completions` | `model_routes` + model rewrite + failover (`400` if `"model"` missing) | No |
+| `/v1/messages/count_tokens` | `anthropic-messages` | `model_routes` + model rewrite + failover (`400` if `"model"` missing) | No |
+| `/models` | `openai-completions` | Weighted passthrough pool (no body buffering, `503` if no capable provider) | No |
+
+Each provider declares which protocol families it accepts via `capabilities`:
+
+| Capability | Upstream Auth Handling |
+| :--- | :--- |
+| `"openai-completions"` *(default)* | Sets `Authorization: Bearer <api_key>` (or passes the client header through when `api_key` is empty). |
+| `"anthropic-messages"` | Strips `Authorization`, sets `x-api-key: <api_key>`, and defaults `anthropic-version: 2023-06-01`. |
 
 - For OpenAI-compatible providers (OpenAI, DeepSeek, Ollama, vLLM), you can omit `capabilities`.
 - For Anthropic endpoints, set `capabilities = ["anthropic-messages"]`.
 - For dual-protocol aggregators (OpenRouter, Cloudflare AI Gateway), list both: `capabilities = ["openai-completions", "anthropic-messages"]`.
-- Utility endpoints like `GET /v1/models`, `/v1/files`, and `/v1/messages/count_tokens` pass through without body buffering, still choosing a provider that supports that path's protocol.
 
 ## 4. Common recipes
 

@@ -297,7 +297,7 @@ func TestAnthropicProxyEndToEnd(t *testing.T) {
 
 	// 1. First request -> hits upstream
 	body := `{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec, req)
 
@@ -310,8 +310,8 @@ func TestAnthropicProxyEndToEnd(t *testing.T) {
 	if receivedVer != "2023-06-01" {
 		t.Errorf("anthropic-version want 2023-06-01, got %q", receivedVer)
 	}
-	if receivedPath != "/messages" {
-		t.Errorf("path want /messages, got %q", receivedPath)
+	if receivedPath != "/v1/messages" {
+		t.Errorf("path want /v1/messages, got %q", receivedPath)
 	}
 	if rec.Header().Get("X-Cache") == "HIT" {
 		t.Error("expected first request to be a cache miss")
@@ -321,7 +321,7 @@ func TestAnthropicProxyEndToEnd(t *testing.T) {
 	waitForRequestLogs(t, storage, 1)
 
 	// 2. Second request -> hits cache!
-	req2 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
 
@@ -393,14 +393,14 @@ func TestCapabilityRoutingAndFailover(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	// 1. /messages automatically routes to claude (the only provider with anthropic-messages)
+	// 1. /v1/messages automatically routes to claude (the only provider with anthropic-messages)
 	body := `{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"hi"}]}`
-	req2 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
 
 	if rec2.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for auto-routed /messages, got %d: %s", rec2.Code, rec2.Body.String())
+		t.Fatalf("expected 200 OK for auto-routed /v1/messages, got %d: %s", rec2.Code, rec2.Body.String())
 	}
 	if !strings.Contains(rec2.Body.String(), "claude") {
 		t.Errorf("expected response from claude provider, got: %s", rec2.Body.String())
@@ -471,7 +471,7 @@ func TestAnthropicStreamingProxyEndToEnd(t *testing.T) {
 	body := `{"model":"claude-3-5-sonnet-20241022","stream":true,"messages":[{"role":"user","content":"stream test"}]}`
 
 	// 1. First streaming request
-	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec, req)
 
@@ -489,7 +489,7 @@ func TestAnthropicStreamingProxyEndToEnd(t *testing.T) {
 	waitForRequestLogs(t, storage, 1)
 
 	// 2. Second request should hit stream cache!
-	req2 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
 
@@ -569,8 +569,8 @@ func TestCacheReplaySurvivesOriginalProviderOutage(t *testing.T) {
 
 	body := `{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"identical-prompt"}]}`
 
-	// 1. Initial request to /messages routes to claude and populates cache
-	req1 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	// 1. Initial request to /v1/messages routes to claude and populates cache
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec1 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec1, req1)
 
@@ -590,7 +590,7 @@ func TestCacheReplaySurvivesOriginalProviderOutage(t *testing.T) {
 	// 2. The original provider goes down. An identical request MUST still be replayed
 	// from the provider-agnostic cache: 200 OK, X-Cache: HIT, zero upstream calls.
 	serverClaude.Close()
-	req2 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec2 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec2, req2)
 
@@ -610,7 +610,7 @@ func TestCacheReplaySurvivesOriginalProviderOutage(t *testing.T) {
 	// 3. A different body is a cache miss; with claude down and no other
 	// anthropic-capable target, the gateway returns 502 with the transport cause.
 	missBody := `{"model":"claude-3-5-sonnet-20241022","messages":[{"role":"user","content":"different-prompt"}]}`
-	req3 := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(missBody))
+	req3 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(missBody))
 	rec3 := httptest.NewRecorder()
 	gateway.ServeAPIHTTP(rec3, req3)
 
@@ -646,8 +646,8 @@ func TestAnthropicPassthroughHeaderInjection(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	// 1. Passthrough with custom anthropic-version
-	req1 := httptest.NewRequest(http.MethodGet, "/v1/messages/count_tokens", nil)
+	// 1. Model-routed count_tokens with custom anthropic-version
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{"model":"claude-sonnet-4-6","messages":[]}`))
 	req1.Header.Set("Authorization", "Bearer client-secret")
 	req1.Header.Set("anthropic-version", "2024-05-01")
 	rec1 := httptest.NewRecorder()
@@ -666,8 +666,8 @@ func TestAnthropicPassthroughHeaderInjection(t *testing.T) {
 		t.Errorf("capturedVersion = %q, want %q", capturedVersion, "2024-05-01")
 	}
 
-	// 2. Passthrough without anthropic-version -> defaults to 2023-06-01
-	req2 := httptest.NewRequest(http.MethodGet, "/v1/messages/count_tokens", nil)
+	// 2. Without anthropic-version -> defaults to 2023-06-01
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{"model":"claude-sonnet-4-6","messages":[]}`))
 	req2.Header.Set("Authorization", "Bearer client-secret")
 	rec2 := httptest.NewRecorder()
 
@@ -747,9 +747,9 @@ func TestMultiProviderModelOverrideSelection(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	// Unpinned request to /messages -> capability routing must pick 'claude' BEFORE PrepareBody
+	// Unpinned request to /v1/messages -> capability routing must pick 'claude' BEFORE PrepareBody
 	body := `{"model":"original-client-model","messages":[{"role":"user","content":"test"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
 	gateway.ServeAPIHTTP(rec, req)
@@ -797,8 +797,8 @@ func TestDualCapabilityPassthroughAuth(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	// 1. Anthropic passthrough path -> must strip Authorization and set x-api-key + anthropic-version
-	req1 := httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{}`))
+	// 1. Anthropic count_tokens -> must strip Authorization and set x-api-key + anthropic-version
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{"model":"claude-sonnet-4-6","messages":[]}`))
 	req1.Header.Set("Authorization", "Bearer client-secret")
 	rec1 := httptest.NewRecorder()
 
@@ -820,7 +820,7 @@ func TestDualCapabilityPassthroughAuth(t *testing.T) {
 	}
 
 	// 2. Non-Anthropic general passthrough path -> injects Bearer auth and x-api-key
-	req2 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "/models", nil)
 	req2.Header.Set("Authorization", "Bearer client-secret")
 	rec2 := httptest.NewRecorder()
 
@@ -853,7 +853,7 @@ func TestTransparentPassthroughWhenNoAPIKey(t *testing.T) {
 				Name:         "direct",
 				BaseURL:      server.URL,
 				APIKey:       "",
-				Capabilities: []string{CapAnthropicMessages},
+				Capabilities: []string{CapOpenAICompletions},
 			},
 		},
 	}
@@ -863,7 +863,7 @@ func TestTransparentPassthroughWhenNoAPIKey(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req := httptest.NewRequest(http.MethodGet, "/models", nil)
 	req.Header.Set("Authorization", "Bearer client-supplied-token")
 	req.Header.Set("x-api-key", "client-supplied-ant-key")
 	rec := httptest.NewRecorder()
@@ -877,5 +877,137 @@ func TestTransparentPassthroughWhenNoAPIKey(t *testing.T) {
 	}
 	if capturedKey != "client-supplied-ant-key" {
 		t.Errorf("capturedKey = %q, want client x-api-key preserved", capturedKey)
+	}
+}
+
+func TestPassthroughReturns503WhenNoProviderHasCapability(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	gateway, err := NewGateway(Config{
+		Providers: map[string]ProviderConfig{
+			"claude": {
+				Name:         "claude",
+				BaseURL:      server.URL,
+				Capabilities: []string{CapAnthropicMessages},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewGateway failed: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodGet, "/models", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("upstream hits = %d, want 0", hits.Load())
+	}
+}
+
+func TestAnthropicCountTokensModelRoutingAndValidation(t *testing.T) {
+	var primaryModels, backupModels []string
+	var failPrimary atomic.Bool
+
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		primaryModels = append(primaryModels, payload.Model)
+		if failPrimary.Load() {
+			http.Error(w, "not supported", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"input_tokens":42}`))
+	}))
+	defer primary.Close()
+
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		backupModels = append(backupModels, payload.Model)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"input_tokens":99}`))
+	}))
+	defer backup.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "count_tokens.db")
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStorage failed: %v", err)
+	}
+	defer storage.Close()
+
+	gateway, err := NewGateway(Config{
+		Providers: map[string]ProviderConfig{
+			"primary": {Name: "primary", BaseURL: primary.URL, APIKey: "sk-p", Capabilities: []string{CapAnthropicMessages}},
+			"backup":  {Name: "backup", BaseURL: backup.URL, APIKey: "sk-b", Capabilities: []string{CapAnthropicMessages}},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"claude-*": {
+				{Provider: "primary", Model: "anthropic/claude-$1", Weight: Weight(1)},
+				{Provider: "backup", Model: "backup-claude-$1", Weight: Weight(0)},
+			},
+		},
+		Cache:   CacheConfig{Enable: true},
+		Storage: StorageConfig{Path: dbPath},
+	}, storage)
+	if err != nil {
+		t.Fatalf("NewGateway failed: %v", err)
+	}
+
+	// 1. Missing model -> 400 Bad Request
+	for _, body := range []string{"", `{}`, `{"model":"   ","messages":[]}`, `not-json`} {
+		rec := httptest.NewRecorder()
+		gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body=%q: status = %d, want 400", body, rec.Code)
+		}
+	}
+
+	// 2. Valid request routes via model_routes with model rewrite
+	reqBody := `{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}]}`
+	rec := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(reqBody)))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"input_tokens":42}` {
+		t.Fatalf("primary count_tokens: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(primaryModels) != 1 || primaryModels[0] != "anthropic/claude-sonnet-4-6" {
+		t.Fatalf("primaryModels = %v, want [anthropic/claude-sonnet-4-6]", primaryModels)
+	}
+
+	// 3. Failover when primary returns 404 (not cached from previous call)
+	failPrimary.Store(true)
+	rec2 := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec2, httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(reqBody)))
+	if rec2.Code != http.StatusOK || strings.TrimSpace(rec2.Body.String()) != `{"input_tokens":99}` {
+		t.Fatalf("failover count_tokens: code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	if rec2.Header().Get("X-Cache") != "" {
+		t.Errorf("X-Cache = %q, want empty (count_tokens must not be cached)", rec2.Header().Get("X-Cache"))
+	}
+	if len(backupModels) != 1 || backupModels[0] != "backup-claude-sonnet-4-6" {
+		t.Fatalf("backupModels = %v, want [backup-claude-sonnet-4-6]", backupModels)
+	}
+
+	// 4. Not persisted in request_logs
+	page, err := storage.RequestLogs(1, 10, 0, "", "")
+	if err != nil {
+		t.Fatalf("RequestLogs failed: %v", err)
+	}
+	if len(page.Entries) != 0 {
+		t.Fatalf("logged entries = %d, want 0 (count_tokens must not be audited)", len(page.Entries))
 	}
 }

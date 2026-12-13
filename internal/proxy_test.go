@@ -32,9 +32,9 @@ func TestPickPassthroughProviderSkipsUnreferencedProviders(t *testing.T) {
 		t.Fatalf("NewGateway() error = %v", err)
 	}
 
-	provider := gateway.router.pickPassthroughProvider("/v1/models")
-	if provider.BaseURL != "https://active.example" {
-		t.Fatalf("pickPassthroughProvider() = %q, want active provider", provider.BaseURL)
+	provider, ok := gateway.router.pickPassthroughProvider(CapOpenAICompletions)
+	if !ok || provider.BaseURL != "https://active.example" {
+		t.Fatalf("pickPassthroughProvider() = (%q, %v), want active provider", provider.BaseURL, ok)
 	}
 }
 
@@ -77,11 +77,11 @@ func TestPickPassthroughProviderMatchesPathCapability(t *testing.T) {
 				t.Fatalf("compileModelRouter() error = %v", err)
 			}
 			for range 50 {
-				if got := router.pickPassthroughProvider("/v1/messages/count_tokens").Name; got != "claude" {
-					t.Fatalf("count_tokens routed to %q, want claude", got)
+				if got, ok := router.pickPassthroughProvider(CapAnthropicMessages); !ok || got.Name != "claude" {
+					t.Fatalf("anthropic passthrough routed to (%q, %v), want claude", got.Name, ok)
 				}
-				if got := router.pickPassthroughProvider("/v1/models").Name; got != "openai" {
-					t.Fatalf("/v1/models routed to %q, want openai", got)
+				if got, ok := router.pickPassthroughProvider(CapOpenAICompletions); !ok || got.Name != "openai" {
+					t.Fatalf("openai passthrough routed to (%q, %v), want openai", got.Name, ok)
 				}
 			}
 		})
@@ -544,29 +544,153 @@ func TestProviderUsageReports(t *testing.T) {
 	}
 }
 
-func TestProviderPrefixPathsArePassthrough(t *testing.T) {
-	var gotPath string
+func TestUnlistedPathsReturnNotFound(t *testing.T) {
+	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
+		hits.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	defer server.Close()
 
 	gateway, err := NewGateway(Config{
-		Providers: map[string]ProviderConfig{"primary": {Name: "primary", BaseURL: server.URL}},
+		Providers: map[string]ProviderConfig{
+			"primary": {
+				Name:         "primary",
+				BaseURL:      server.URL,
+				Capabilities: []string{CapOpenAICompletions, CapAnthropicMessages},
+			},
+		},
 	}, nil)
 	if err != nil {
 		t.Fatalf("NewGateway() error = %v", err)
 	}
 
-	rec := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/custom", strings.NewReader(`{"probe":1}`)))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (transparent passthrough)", rec.Code)
+	unlisted := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/v1/custom", `{"probe":1}`},
+		{http.MethodPost, "/v1/chat/completions", `{"model":"gpt-4o","messages":[]}`},
+		{http.MethodPost, "/v1/responses", `{"model":"gpt-4o","input":"hi"}`},
+		{http.MethodPost, "/v1/embeddings", `{"model":"text-embedding-3-small","input":"hi"}`},
+		{http.MethodPost, "/messages", `{"model":"claude-sonnet-4-6","messages":[]}`},
+		{http.MethodGet, "/v1/models", ""},
+		{http.MethodGet, "/v1/files", ""},
 	}
-	if gotPath != "/v1/custom" {
-		t.Fatalf("upstream path = %q, want unchanged (no prefix stripping)", gotPath)
+	for _, tc := range unlisted {
+		rec := httptest.NewRecorder()
+		var body io.Reader
+		if tc.body != "" {
+			body = strings.NewReader(tc.body)
+		}
+		gateway.ServeAPIHTTP(rec, httptest.NewRequest(tc.method, tc.path, body))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: status = %d, want 404", tc.method, tc.path, rec.Code)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("upstream hits = %d, want 0", hits.Load())
+	}
+}
+
+func TestOpenAIEmbeddingsModelRoutingAndValidation(t *testing.T) {
+	var primaryModels, backupModels []string
+	var failPrimary atomic.Bool
+
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		primaryModels = append(primaryModels, payload.Model)
+		if failPrimary.Load() {
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"embedding":[0.1,0.2]}],"usage":{"prompt_tokens":5,"total_tokens":5}}`))
+	}))
+	defer primary.Close()
+
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &payload)
+		backupModels = append(backupModels, payload.Model)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"embedding":[0.3,0.4]}]}`))
+	}))
+	defer backup.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "embeddings.db")
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStorage failed: %v", err)
+	}
+	defer storage.Close()
+
+	gateway, err := NewGateway(Config{
+		Providers: map[string]ProviderConfig{
+			"primary": {Name: "primary", BaseURL: primary.URL, APIKey: "sk-p"},
+			"backup":  {Name: "backup", BaseURL: backup.URL, APIKey: "sk-b"},
+		},
+		ModelRoutes: map[string][]ModelTarget{
+			"text-embedding-*": {
+				{Provider: "primary", Model: "openai/text-embedding-$1", Weight: Weight(1)},
+				{Provider: "backup", Model: "backup-embed-$1", Weight: Weight(0)},
+			},
+		},
+		Cache:   CacheConfig{Enable: true},
+		Storage: StorageConfig{Path: dbPath},
+	}, storage)
+	if err != nil {
+		t.Fatalf("NewGateway failed: %v", err)
+	}
+
+	// 1. Missing model -> 400
+	recBad := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(recBad, httptest.NewRequest(http.MethodPost, "/embeddings", strings.NewReader(`{"input":"hello"}`)))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("missing model status = %d, want 400", recBad.Code)
+	}
+
+	// 2. Routes via model_routes with rewrite
+	reqBody := `{"model":"text-embedding-3-small","input":"hello"}`
+	rec := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/embeddings", strings.NewReader(reqBody)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `[0.1,0.2]`) {
+		t.Fatalf("primary embeddings: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(primaryModels) != 1 || primaryModels[0] != "openai/text-embedding-3-small" {
+		t.Fatalf("primaryModels = %v, want [openai/text-embedding-3-small]", primaryModels)
+	}
+
+	// 3. Failover on 429 (not cached)
+	failPrimary.Store(true)
+	rec2 := httptest.NewRecorder()
+	gateway.ServeAPIHTTP(rec2, httptest.NewRequest(http.MethodPost, "/embeddings", strings.NewReader(reqBody)))
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `[0.3,0.4]`) {
+		t.Fatalf("failover embeddings: code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+	if rec2.Header().Get("X-Cache") != "" {
+		t.Errorf("X-Cache = %q, want empty", rec2.Header().Get("X-Cache"))
+	}
+	if len(backupModels) != 1 || backupModels[0] != "backup-embed-3-small" {
+		t.Fatalf("backupModels = %v, want [backup-embed-3-small]", backupModels)
+	}
+
+	// 4. Not audited in request_logs
+	page, err := storage.RequestLogs(1, 10, 0, "", "")
+	if err != nil {
+		t.Fatalf("RequestLogs failed: %v", err)
+	}
+	if len(page.Entries) != 0 {
+		t.Fatalf("logged entries = %d, want 0", len(page.Entries))
 	}
 }
 
@@ -1040,7 +1164,7 @@ func TestV1ChatCompletionsAuditingAndRouting(t *testing.T) {
 	}
 
 	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(reqBody))
+	req := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(reqBody))
 	rec := httptest.NewRecorder()
 
 	gateway.ServeAPIHTTP(rec, req)
@@ -1068,7 +1192,7 @@ func TestV1ChatCompletionsAuditingAndRouting(t *testing.T) {
 	}
 
 	if summary == nil {
-		t.Fatal("expected usage summary persisted for /v1/chat/completions")
+		t.Fatal("expected usage summary persisted for /chat/completions")
 	}
 	if summary.PromptTokens != 15 {
 		t.Errorf("prompt tokens = %d, want 15", summary.PromptTokens)
@@ -1085,8 +1209,8 @@ func TestV1ChatCompletionsAuditingAndRouting(t *testing.T) {
 		t.Fatalf("expected request logs, got err=%v len=%d", err, len(page.Entries))
 	}
 	logs := page.Entries
-	if logs[0].Path != "/v1/chat/completions" {
-		t.Errorf("logged path = %q, want /v1/chat/completions", logs[0].Path)
+	if logs[0].Path != "/chat/completions" {
+		t.Errorf("logged path = %q, want /chat/completions", logs[0].Path)
 	}
 }
 
@@ -1218,7 +1342,7 @@ func TestGatewayAuthWithAnthropicApiKeyHeader(t *testing.T) {
 	}
 
 	// 1. Success via x-api-key authentication matching gateway token
-	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
 	req.Header.Set("x-api-key", "gateway-secret-token")
 	rec := httptest.NewRecorder()
 
@@ -1234,7 +1358,7 @@ func TestGatewayAuthWithAnthropicApiKeyHeader(t *testing.T) {
 	}
 
 	// 2. Reject when x-api-key is wrong and Authorization is absent
-	reqWrong := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
+	reqWrong := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
 	reqWrong.Header.Set("x-api-key", "wrong-token")
 	recWrong := httptest.NewRecorder()
 
@@ -1274,7 +1398,7 @@ func TestGatewayAuthAnthropicTokenNotLeakedWhenNoAPIKey(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
 	req.Header.Set("x-api-key", "gateway-secret-token")
 	rec := httptest.NewRecorder()
 
@@ -1315,7 +1439,7 @@ func TestTransparentAnthropicProxyWhenNoAPIKey(t *testing.T) {
 		t.Fatalf("NewGateway failed: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-3-5-sonnet","messages":[]}`))
 	req.Header.Set("x-api-key", "sk-ant-client-custom-key")
 	req.Header.Set("anthropic-version", "2023-06-01")
 	rec := httptest.NewRecorder()
@@ -1614,15 +1738,15 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 	}
 
 	// 1. Exact match beats wildcard "gpt-*" and expands $0
-	if rec := send("/v1/chat/completions", "gpt-4o-mini"); rec.Code != http.StatusOK {
+	if rec := send("/chat/completions", "gpt-4o-mini"); rec.Code != http.StatusOK {
 		t.Fatalf("exact match status = %d", rec.Code)
 	}
 	// 2. Wildcard "gpt-*" captures "4.1" into $1 -> "openai/gpt-4.1"
-	if rec := send("/v1/chat/completions", "gpt-4.1"); rec.Code != http.StatusOK {
+	if rec := send("/chat/completions", "gpt-4.1"); rec.Code != http.StatusOK {
 		t.Fatalf("wildcard capture status = %d", rec.Code)
 	}
 	// 2b. Multi-wildcard "qwen-*-*" captures $1="coder" and $2="32b" -> "qwen/coder:32b"
-	if rec := send("/v1/chat/completions", "qwen-coder-32b"); rec.Code != http.StatusOK {
+	if rec := send("/chat/completions", "qwen-coder-32b"); rec.Code != http.StatusOK {
 		t.Fatalf("multi-wildcard capture status = %d", rec.Code)
 	}
 	wantOR := []string{"openai/gpt-4o-mini-special", "openai/gpt-4.1", "qwen/coder:32b"}
@@ -1631,10 +1755,10 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 	}
 
 	// 3. Specificity: "claude-*haiku*" beats "claude-*"
-	if rec := send("/v1/chat/completions", "claude-haiku-4-5-20251001"); rec.Code != http.StatusOK {
+	if rec := send("/chat/completions", "claude-haiku-4-5-20251001"); rec.Code != http.StatusOK {
 		t.Fatalf("haiku status = %d", rec.Code)
 	}
-	if rec := send("/v1/chat/completions", "claude-sonnet-4-6"); rec.Code != http.StatusOK {
+	if rec := send("/chat/completions", "claude-sonnet-4-6"); rec.Code != http.StatusOK {
 		t.Fatalf("sonnet status = %d", rec.Code)
 	}
 	wantDS := []string{"deepseek-chat", "deepseek-reasoner"}
@@ -1645,7 +1769,7 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 	// 4. weight=0 target receives 0 traffic while primary succeeds, then takes over with its own model rewrite on 429
 	openrouterModels = nil
 	deepseekModels = nil
-	if rec := send("/v1/chat/completions", "coding"); rec.Code != http.StatusOK {
+	if rec := send("/chat/completions", "coding"); rec.Code != http.StatusOK {
 		t.Fatalf("coding primary status = %d", rec.Code)
 	}
 	if len(openrouterModels) != 0 || strings.Join(deepseekModels, ",") != "deepseek-chat" {
@@ -1653,7 +1777,7 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 	}
 
 	failDeepSeek.Store(true)
-	rec := send("/v1/chat/completions", "coding")
+	rec := send("/chat/completions", "coding")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "from openrouter") {
 		t.Fatalf("coding standby failover failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1662,7 +1786,7 @@ func TestModelRoutingSpecificityWildcardRewriteAndZeroWeightFailover(t *testing.
 	}
 
 	// 5. Request for unconfigured model (without "*" catch-all) returns 400 Bad Request
-	recUnknown := send("/v1/chat/completions", "unconfigured-model")
+	recUnknown := send("/chat/completions", "unconfigured-model")
 	if recUnknown.Code != http.StatusBadRequest || !strings.Contains(recUnknown.Body.String(), `no route configured for model "unconfigured-model"`) {
 		t.Fatalf("unconfigured model: code=%d body=%q, want 400", recUnknown.Code, recUnknown.Body.String())
 	}
@@ -1880,7 +2004,7 @@ func TestDashboardRouteTesterPageAndReport(t *testing.T) {
 	}
 
 	// 2. Wildcard match with $1 capture and 80/20 weighted split
-	sim := query("model=gpt-4o-mini&path=/v1/chat/completions")
+	sim := query("model=gpt-4o-mini&path=/chat/completions")
 	if !sim.Matched || sim.MatchType != "wildcard" || sim.MatchedPattern != "gpt-*" || !sim.FailoverEnabled {
 		t.Fatalf("unexpected wildcard sim: %+v", sim)
 	}
@@ -1901,22 +2025,28 @@ func TestDashboardRouteTesterPageAndReport(t *testing.T) {
 	}
 
 	// 4. Exact match with standby (weight = 0)
-	simExact := query("model=coding&path=/v1/chat/completions")
+	simExact := query("model=coding&path=/chat/completions")
 	if !simExact.Matched || simExact.MatchType != "exact" || simExact.Targets[0].Role != "primary" || simExact.Targets[1].Role != "standby" {
 		t.Fatalf("unexpected exact sim: %+v", simExact)
 	}
 
 	// 5. Unmatched model returns status_code 400
-	simMissing := query("model=unknown-model&path=/v1/chat/completions")
+	simMissing := query("model=unknown-model&path=/chat/completions")
 	if simMissing.Matched || simMissing.StatusCode != http.StatusBadRequest || !strings.Contains(simMissing.Error, "no route configured") {
 		t.Fatalf("unexpected missing sim: %+v", simMissing)
+	}
+
+	// 6. Unsupported endpoint returns status_code 404
+	simUnsupported := query("model=gpt-4o&path=/v1/chat/completions")
+	if simUnsupported.Matched || simUnsupported.StatusCode != http.StatusNotFound || !strings.Contains(simUnsupported.Error, "unsupported endpoint") {
+		t.Fatalf("unexpected unsupported endpoint sim: %+v", simUnsupported)
 	}
 
 }
 
 func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/custom" {
+		if r.URL.Path == "/models" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"passthrough_ok":true}`))
 			return
@@ -1940,7 +2070,7 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 	gateway, err := NewGateway(Config{
 		Verbose: true,
 		Providers: map[string]ProviderConfig{
-			"primary":   {Name: "primary", BaseURL: primary.URL, APIKey: "sk-primary-secret-1234", Headers: map[string]string{"X-Test-Header": "trace-1"}},
+			"primary":   {Name: "primary", BaseURL: primary.URL, APIKey: "sk-primary-secret-1234", Headers: map[string]string{"X-Test-Header": "trace-1"}, Capabilities: []string{CapOpenAICompletions, CapAnthropicMessages}},
 			"secondary": {Name: "secondary", BaseURL: secondary.URL, APIKey: "sk-backup-secret-5678"},
 		},
 		ModelRoutes: map[string][]ModelTarget{
@@ -1970,7 +2100,7 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 	// 1. Failover request: primary returns 500, secondary returns 200
 	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"ping-verbose"}]}`
 	rec := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(reqBody)))
+	gateway.ServeAPIHTTP(rec, httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(reqBody)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("failover status = %d, want 200", rec.Code)
 	}
@@ -1979,28 +2109,28 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 	// 2. Normal request followed by cache hit
 	cacheReqBody := `{"model":"cached-model","messages":[{"role":"user","content":"cache-me"}]}`
 	recMiss := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(recMiss, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(cacheReqBody)))
+	gateway.ServeAPIHTTP(recMiss, httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(cacheReqBody)))
 	if recMiss.Code != http.StatusOK {
 		t.Fatalf("cache miss status = %d, want 200", recMiss.Code)
 	}
 	waitForRequestLogs(t, storage, 2)
 
 	recHit := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(recHit, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(cacheReqBody)))
+	gateway.ServeAPIHTTP(recHit, httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(cacheReqBody)))
 	if recHit.Code != http.StatusOK || recHit.Header().Get("X-Cache") != "HIT" {
 		t.Fatalf("cache hit: code=%d X-Cache=%q", recHit.Code, recHit.Header().Get("X-Cache"))
 	}
 
-	// 3. Passthrough request (non-protocol path)
+	// 3. Passthrough request (allowlisted non-audited path)
 	rec3 := httptest.NewRecorder()
-	gateway.ServeAPIHTTP(rec3, httptest.NewRequest(http.MethodPost, "/v1/custom", strings.NewReader(`{"probe":"raw-passthrough"}`)))
+	gateway.ServeAPIHTTP(rec3, httptest.NewRequest(http.MethodGet, "/models", nil))
 	if rec3.Code != http.StatusOK {
 		t.Fatalf("passthrough status = %d, want 200", rec3.Code)
 	}
 
 	logs := logBuf.String()
 	reqURLIdx := strings.Index(logs, `[DEBUG]`)
-	primaryReqLine := `Upstream Request: POST ` + primary.URL + `/v1/chat/completions headers=`
+	primaryReqLine := `Upstream Request: POST ` + primary.URL + `/chat/completions headers=`
 	primaryBodyLine := `Request Body: {"model":"gpt-4o","messages":[{"role":"user","content":"ping-verbose"}]}`
 	if reqURLIdx < 0 || strings.Index(logs, primaryReqLine) > strings.Index(logs, primaryBodyLine) {
 		t.Fatalf("expected Upstream Request URL+headers to be logged before Request Body\nfull logs:\n%s", logs)
@@ -2012,17 +2142,16 @@ func TestVerboseLogsRequestAndResponseBodies(t *testing.T) {
 		`"Authorization":"Bearer sk-...1234"`,
 		`"X-Test-Header":"trace-1"`,
 		primaryBodyLine,
-		`Upstream Response: 500 ` + primary.URL + `/v1/chat/completions headers=`,
-		`Upstream Request: POST ` + secondary.URL + `/v1/chat/completions headers=`,
+		`Upstream Response: 500 ` + primary.URL + `/chat/completions headers=`,
+		`Upstream Request: POST ` + secondary.URL + `/chat/completions headers=`,
 		`"Authorization":"Bearer sk-...5678"`,
 		`"model":"backup-gpt-4o"`,
-		`Upstream Response: 200 ` + secondary.URL + `/v1/chat/completions headers=`,
+		`Upstream Response: 200 ` + secondary.URL + `/chat/completions headers=`,
 		`Upstream Error Body: {"error":"primary overloaded"}`,
 		`Response Body: {"id":"chatcmpl-1"`,
 		`Cached Response Body: {"id":"chatcmpl-1"`,
-		`[DEBUG] [passthrough] [primary] Upstream Request: POST ` + primary.URL + `/v1/custom headers=`,
-		`[DEBUG] [passthrough] [primary] Request Body: {"probe":"raw-passthrough"}`,
-		`[DEBUG] [passthrough] [primary] Upstream Response: 200 ` + primary.URL + `/v1/custom headers=`,
+		`[DEBUG] [passthrough] [primary] Upstream Request: GET ` + primary.URL + `/models headers=`,
+		`[DEBUG] [passthrough] [primary] Upstream Response: 200 ` + primary.URL + `/models headers=`,
 		`[DEBUG] [passthrough] [primary] Response Body: {"passthrough_ok":true}`,
 	} {
 		if !strings.Contains(logs, want) {
