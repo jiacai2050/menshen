@@ -4,9 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Config | menshen</title>
-    <link rel="stylesheet" href="/assets/app.css">
-    <script defer src="/assets/app.js"></script>
-    <script defer src="/assets/alpine.min.js"></script>
+    <link rel="stylesheet" href="/css/app.css">
+    <script defer src="/js/app.js"></script>
+    <script type="module" src="/js/config.js"></script>
+    <script defer src="/libs/alpine.min.js"></script>
     <style>
         .config-stack {
             display: flex;
@@ -88,7 +89,7 @@
         }
     </style>
 </head>
-<body x-data="configPage()">
+<body x-data="configPage">
     <!-- Shared Single-Line Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
@@ -107,7 +108,8 @@
 
         <div x-show="loading" class="muted-val" style="padding: 2rem 0;">Loading effective configuration...</div>
 
-        <div x-show="!loading && cfg" x-cloak class="config-stack">
+        <template x-if="!loading && cfg">
+        <div class="config-stack">
             <!-- Summary Strip -->
             <section class="kpi-strip" aria-label="Configuration summary" style="margin-bottom: 0;">
                 <div class="kpi-card">
@@ -315,40 +317,10 @@
                 <pre class="toml-pre" x-text="cfg.toml"></pre>
             </section>
         </div>
+        </template>
     </main>
 
     {{FOOTER}}
 
-    <script>
-        function configPage() {
-            return {
-                loading: true,
-                error: '',
-                cfg: null,
-                copied: false,
-
-                async init() {
-                    try {
-                        this.cfg = await fetchJSON('/__report/config');
-                    } catch (err) {
-                        this.error = 'Failed to load configuration: ' + err.message;
-                    } finally {
-                        this.loading = false;
-                    }
-                },
-
-                async copyTOML() {
-                    if (!this.cfg || !this.cfg.toml) return;
-                    try {
-                        await copyToClipboard(this.cfg.toml);
-                        this.copied = true;
-                        setTimeout(() => { this.copied = false; }, 1600);
-                    } catch (_) {
-                        this.error = 'Clipboard copy failed';
-                    }
-                }
-            };
-        }
-    </script>
 </body>
 </html>

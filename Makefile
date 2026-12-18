@@ -7,6 +7,9 @@ build:
 test:
 	go test -v ./internal/...
 
+test-js:
+	node --test internal/web/tests/
+
 fmt:
 	gofmt -w $$(git ls-files '*.go')
 
@@ -44,4 +47,4 @@ webp:
 
 check: fmt-check vet test
 
-.PHONY: build test fmt fmt-check vet check run docs docs-serve webp
+.PHONY: build test test-js fmt fmt-check vet check run docs docs-serve webp

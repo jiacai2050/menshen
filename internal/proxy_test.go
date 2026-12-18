@@ -786,9 +786,13 @@ func TestServeWebPages(t *testing.T) {
 		{"/overview", http.StatusOK, "Requests Trend"},
 		{"/logs", http.StatusOK, "Audit Logs"},
 		{"/logs/req-123456", http.StatusOK, "Audit Logs"},
-		{"/assets/app.js", http.StatusOK, "copyToClipboard"},
-		{"/assets/app.css", http.StatusOK, "--bg-canvas"},
-		{"/assets/pico.min.css", http.StatusNotFound, ""},
+		{"/js/app.js", http.StatusOK, "copyToClipboard"},
+		{"/css/app.css", http.StatusOK, "--bg-canvas"},
+		{"/libs/alpine.min.js", http.StatusOK, "Alpine"},
+		{"/libs/pico.min.css", http.StatusNotFound, ""},
+		{"/js/sse.js", http.StatusOK, "assembleSSE"},
+		{"/js/logs.js", http.StatusOK, "logsPage"},
+		{"/js/nope.js", http.StatusNotFound, ""},
 	}
 
 	for _, tt := range tests {

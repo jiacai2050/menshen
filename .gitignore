@@ -9,3 +9,4 @@ docs/html/
 _site/
 test.toml
 dist/
+.scratch/
