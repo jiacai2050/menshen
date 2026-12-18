@@ -10,8 +10,8 @@ on:
       - "**.go"
       - "go.mod"
       - "go.sum"
-      - "internal/web/js/**"
-      - "internal/web/tests/**"
+      - "internal/web/**"
+      - "e2e/**"
       - "Makefile"
       - ".github/workflows/ci.yml"
 
@@ -36,3 +36,25 @@ jobs:
 
       - name: Build binary
         run: make build
+
+  e2e:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # ubuntu-latest ships Google Chrome and python3; sqlite3 is usually present
+      # but install it if missing so the mock.sql seeding step always works.
+      - name: Ensure e2e dependencies
+        run: |
+          command -v sqlite3 >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y sqlite3; }
+          command -v google-chrome-stable >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1
+
+      - name: Run e2e tests
+        run: make test-e2e

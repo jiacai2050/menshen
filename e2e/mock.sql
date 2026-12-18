@@ -3,7 +3,7 @@
 --
 -- Usage:
 --   1. Start menshen once against an empty database (creates the schema), then stop it.
---   2. sqlite3 data/menshen.db < mock.sql
+--   2. sqlite3 data/menshen.db < e2e/mock.sql
 --   3. Start menshen again: the session indexer backfills the three crafted
 --      coding-agent sessions (A/B/C) on startup.
 --

@@ -10,3 +10,4 @@ _site/
 test.toml
 dist/
 .scratch/
+.e2e-run/
