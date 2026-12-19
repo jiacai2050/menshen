@@ -4,7 +4,7 @@ This guide describes how to run and analyze performance benchmarks for **menshen
 
 ## Benchmark Overview
 
-The repository includes micro-benchmarks under [`internal/perf_bench_test.go`](../internal/perf_bench_test.go) focusing on the critical proxy hot paths:
+The repository includes micro-benchmarks under [`internal/perf_bench_test.go`](https://github.com/jiacai2050/menshen/blob/main/internal/perf_bench_test.go) focusing on the critical proxy hot paths:
 
 | Benchmark | Description | Key Focus Area |
 | :--- | :--- | :--- |

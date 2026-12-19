@@ -13,3 +13,14 @@
 - [Dashboard](./dashboard.md)
 - [Deployment](./deployment.md)
 - [Development](./development.md)
+
+# Integrations
+
+- [Antigravity](./antigravity.md)
+
+# Internals
+
+- [Cache Design](./internals/cache-design.md)
+- [Sessions Design](./internals/sessions-design.md)
+- [Antigravity Ingest](./internals/agy-ingest.md)
+- [Development & Benchmarking](./internals/benchmark.md)

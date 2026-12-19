@@ -985,9 +985,13 @@ body.workspace-body {
 
 .kpi-strip {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 1rem;
     margin-bottom: 1.5rem;
+}
+
+.kpi-strip-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .kpi-card {
@@ -1035,7 +1039,6 @@ body.workspace-body {
     background: var(--bg-canvas);
     border: 1px solid var(--border-subtle);
     border-radius: 10px;
-    overflow: hidden;
 }
 
 .panel-head {
@@ -1044,6 +1047,7 @@ body.workspace-body {
     justify-content: space-between;
     padding: 0.8rem 1.15rem;
     border-bottom: 1px solid var(--border-subtle);
+    border-radius: 9px 9px 0 0;
     background: var(--bg-sidebar);
 }
 
@@ -1071,7 +1075,7 @@ body.workspace-body {
     top: calc(100% + 8px);
     z-index: 30;
     width: max-content;
-    max-width: 340px;
+    max-width: min(340px, 80vw);
     padding: 0.55rem 0.75rem;
     background: var(--bg-canvas);
     color: var(--ink-secondary);
@@ -1300,7 +1304,7 @@ body.workspace-body {
 }
 
 @media (max-width: 900px) {
-    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-strip, .kpi-strip-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .charts-grid, .breakdown-grid { grid-template-columns: 1fr; }
     .logs-toolbar { grid-template-columns: 1fr 1fr; }
     .logs-toolbar .search-wrap { grid-column: 1 / -1; }

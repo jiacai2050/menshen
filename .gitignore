@@ -6,6 +6,7 @@ docs/configs/config.toml
 *.db-shm
 review.md
 docs/html/
+/html/
 _site/
 test.toml
 dist/

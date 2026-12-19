@@ -255,6 +255,11 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if r.URL.Path == agyIngestPath {
+		g.handleAgyIngest(w, r)
+		return
+	}
+
 	proto := findProtocol(r.URL.Path)
 	if proto == nil {
 		if routedProto := findModelRoutedProtocol(r.URL.Path); routedProto != nil {

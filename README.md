@@ -36,6 +36,7 @@ flowchart LR
 - **Centralized Key Management**: All upstream keys live in one local `config.toml`; clients only see a local gateway token (or pass their own keys through). Keys never leave your machine, and no third-party cloud proxy is involved.
 - **Automatic Routing & Failover**: Glob patterns route models to weighted primaries and cold standbys, with model-name rewriting, retries, and request hedging on errors and `429` rate limits, before your client sees a failure.
 - **Session Sync Across Agents**: Traffic from Claude Code, Cursor, or any OpenAI/Anthropic SDK is reassembled into full conversation timelines: every turn, tool call, retry, and context compaction. Export as Markdown/JSON and continue the same conversation in a different agent.
+- **Agent Integrations**: For agents that can't point at a custom base URL, menshen captures their model calls through native hooks instead of proxying. [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html) is supported today via `menshen -agy-hook`, with more agents planned.
 
 | Overview & Trends | Audit Logs |
 | :---: | :---: |
@@ -136,6 +137,7 @@ Full guides and architecture deep-dives are available in the **[menshen Document
 - [Failover](https://jiacai2050.github.io/menshen/docs/failover.html)
 - [Caching](https://jiacai2050.github.io/menshen/docs/caching.html)
 - [Dashboard](https://jiacai2050.github.io/menshen/docs/dashboard.html)
+- [Antigravity Capture](https://jiacai2050.github.io/menshen/docs/antigravity.html)
 - [Deployment](https://jiacai2050.github.io/menshen/docs/deployment.html)
 - [Development](https://jiacai2050.github.io/menshen/docs/development.html)
 

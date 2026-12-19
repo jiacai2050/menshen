@@ -405,8 +405,20 @@ func insertSessionTurnTx(tx *sql.Tx, meta sessionTurnMeta) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := execSessionTurnInsert(tx, meta, sessionID, compacted); err != nil {
+		return "", err
+	}
+	return sessionID, nil
+}
 
-	_, err = tx.Exec(`
+// insertSessionTurnExplicitTx indexes a turn under a caller-supplied session id,
+// bypassing hash-based matching (used for externally captured conversations).
+func insertSessionTurnExplicitTx(tx *sql.Tx, meta sessionTurnMeta, sessionID string) error {
+	return execSessionTurnInsert(tx, meta, sessionID, false)
+}
+
+func execSessionTurnInsert(tx *sql.Tx, meta sessionTurnMeta, sessionID string, compacted bool) error {
+	_, err := tx.Exec(`
 		INSERT OR IGNORE INTO session_turns (
 			request_id, session_id, created_at, compacted, title, last_input_preview,
 			messages_count, tool_calls, has_error, explicit_id, system_hash,
@@ -431,9 +443,9 @@ func insertSessionTurnTx(tx *sql.Tx, meta sessionTurnMeta) (string, error) {
 		meta.RespAnchor,
 	)
 	if err != nil {
-		return "", fmt.Errorf("insert session turn: %w", err)
+		return fmt.Errorf("insert session turn: %w", err)
 	}
-	return sessionID, nil
+	return nil
 }
 
 // selectRequestBodyAnchorIndices returns the indices in records whose request_body

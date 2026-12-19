@@ -217,60 +217,15 @@ func (s *Storage) saveExchangeSync(request RequestLog, response ResponseLog, usa
 	}
 	defer tx.Rollback()
 
-	// 1. Metadata
-	if _, err := tx.Exec(
-		`INSERT INTO request_logs (id, model, provider, path, cache_key, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		request.ID,
-		request.Model,
-		request.Provider,
-		request.Path,
-		nullIfEmpty(request.CacheKey),
-		request.CreatedAt.UnixMilli(),
-	); err != nil {
-		return fmt.Errorf("insert request log: %w", err)
+	inserted, err := insertExchangeRowsTx(tx, request, response, usage)
+	if err != nil {
+		return err
 	}
 
-	if _, err := tx.Exec(
-		`INSERT INTO response_logs (request_id, status_code, duration_ms, from_cache, cache_hit_request_id) VALUES (?, ?, ?, ?, ?)`,
-		response.RequestID,
-		response.StatusCode,
-		response.DurationMS,
-		boolToInt(response.FromCache),
-		nullIfEmpty(response.CacheHitRequestID),
-	); err != nil {
-		return fmt.Errorf("insert response log: %w", err)
-	}
-
-	// 2. Bodies
-	if len(request.RequestBody) > 0 {
-		if _, err := tx.Exec(`INSERT INTO request_bodies (request_id, content) VALUES (?, ?)`, request.ID, request.RequestBody); err != nil {
-			return fmt.Errorf("insert request body: %w", err)
-		}
-	}
-	if len(response.ResponseBody) > 0 {
-		if _, err := tx.Exec(`INSERT INTO response_bodies (request_id, content) VALUES (?, ?)`, response.RequestID, response.ResponseBody); err != nil {
-			return fmt.Errorf("insert response body: %w", err)
-		}
-	}
-
-	// 3. Usage
-	if usage != nil {
-		if _, err := tx.Exec(
-			`INSERT INTO usage_logs (request_id, prompt_tokens, completion_tokens, total_tokens, cached_tokens) VALUES (?, ?, ?, ?, ?)`,
-			usage.RequestID,
-			nullableInt64(usage.PromptTokens),
-			nullableInt64(usage.CompletionTokens),
-			nullableInt64(usage.TotalTokens),
-			nullableInt64(usage.CachedTokens),
-		); err != nil {
-			return fmt.Errorf("insert usage log: %w", err)
-		}
-	}
-
-	// 4. Session index turn. A cache replay is not a new conversation turn:
+	// Session index turn. A cache replay is not a new conversation turn:
 	// its bodies are identical to the original request, so indexing it would
 	// duplicate the turn's hashes and inflate the session's turn count.
-	if !response.FromCache {
+	if inserted && !response.FromCache {
 		turnMeta := extractSessionTurnMeta(
 			request.ID,
 			request.CreatedAt.UnixMilli(),
@@ -288,6 +243,107 @@ func (s *Storage) saveExchangeSync(request RequestLog, response ResponseLog, usa
 		return fmt.Errorf("commit sqlite transaction: %w", err)
 	}
 	return nil
+}
+
+// insertExchangeRowsTx writes request/response metadata, bodies and usage rows
+// within tx (no session indexing). The request row uses INSERT OR IGNORE so a
+// duplicate id is reported atomically (inserted=false) instead of racing a
+// separate existence check.
+func insertExchangeRowsTx(tx *sql.Tx, request RequestLog, response ResponseLog, usage *UsageLog) (bool, error) {
+	res, err := tx.Exec(
+		`INSERT OR IGNORE INTO request_logs (id, model, provider, path, cache_key, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		request.ID,
+		request.Model,
+		request.Provider,
+		request.Path,
+		nullIfEmpty(request.CacheKey),
+		request.CreatedAt.UnixMilli(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("insert request log: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("request log rows affected: %w", err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+
+	if _, err := tx.Exec(
+		`INSERT INTO response_logs (request_id, status_code, duration_ms, from_cache, cache_hit_request_id) VALUES (?, ?, ?, ?, ?)`,
+		response.RequestID,
+		response.StatusCode,
+		response.DurationMS,
+		boolToInt(response.FromCache),
+		nullIfEmpty(response.CacheHitRequestID),
+	); err != nil {
+		return false, fmt.Errorf("insert response log: %w", err)
+	}
+
+	if len(request.RequestBody) > 0 {
+		if _, err := tx.Exec(`INSERT INTO request_bodies (request_id, content) VALUES (?, ?)`, request.ID, request.RequestBody); err != nil {
+			return false, fmt.Errorf("insert request body: %w", err)
+		}
+	}
+	if len(response.ResponseBody) > 0 {
+		if _, err := tx.Exec(`INSERT INTO response_bodies (request_id, content) VALUES (?, ?)`, response.RequestID, response.ResponseBody); err != nil {
+			return false, fmt.Errorf("insert response body: %w", err)
+		}
+	}
+
+	if usage != nil {
+		if _, err := tx.Exec(
+			`INSERT INTO usage_logs (request_id, prompt_tokens, completion_tokens, total_tokens, cached_tokens) VALUES (?, ?, ?, ?, ?)`,
+			usage.RequestID,
+			nullableInt64(usage.PromptTokens),
+			nullableInt64(usage.CompletionTokens),
+			nullableInt64(usage.TotalTokens),
+			nullableInt64(usage.CachedTokens),
+		); err != nil {
+			return false, fmt.Errorf("insert usage log: %w", err)
+		}
+	}
+	return true, nil
+}
+
+// SaveIngestedExchange persists an externally captured exchange (e.g. an
+// Antigravity hook) under a caller-supplied session id, bypassing hash-based
+// session matching. Idempotent on request.ID: duplicate is true if already stored.
+func (s *Storage) SaveIngestedExchange(request RequestLog, response ResponseLog, usage *UsageLog, sessionID string) (bool, error) {
+	if s.stopping.Load() {
+		return false, fmt.Errorf("storage closed, dropping ingest for %s", request.ID)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("begin sqlite transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	inserted, err := insertExchangeRowsTx(tx, request, response, usage)
+	if err != nil {
+		return false, err
+	}
+	if !inserted {
+		return true, nil
+	}
+
+	turnMeta := extractSessionTurnMeta(
+		request.ID,
+		request.CreatedAt.UnixMilli(),
+		request.Path,
+		response.StatusCode,
+		request.RequestBody,
+		response.ResponseBody,
+	)
+	if err := insertSessionTurnExplicitTx(tx, turnMeta, sessionID); err != nil {
+		return false, fmt.Errorf("index ingested session turn: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit sqlite transaction: %w", err)
+	}
+	return false, nil
 }
 
 func (s *Storage) FindCachedResponse(cacheKey string, maxAge int64) (*CachedResponse, error) {

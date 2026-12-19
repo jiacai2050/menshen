@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	menshen "github.com/jiacai2050/menshen/internal"
+	"github.com/jiacai2050/menshen/internal/agy"
 )
 
 //go:embed docs/configs/example.toml
@@ -56,9 +58,38 @@ func main() {
 		return
 	}
 
+	if cli.AgyHook {
+		runAgyHook(cli.ConfigPath)
+		return
+	}
+
 	if err := run(cli.ConfigPath); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runAgyHook runs the Antigravity hook client. Fail-open: errors go to stderr
+// and it still prints {} so the agent is never blocked.
+func runAgyHook(configPath string) {
+	cfg, err := menshen.LoadConfig(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "agy-hook: load config: %v\n", err)
+		fmt.Fprintln(os.Stdout, "{}")
+		return
+	}
+	host, port, err := net.SplitHostPort(cfg.Listen)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "agy-hook: parse listen %q: %v\n", cfg.Listen, err)
+		fmt.Fprintln(os.Stdout, "{}")
+		return
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	agy.RunAgyHook("http://"+net.JoinHostPort(host, port), cfg.Auth.Token)
 }
 
 func run(configPath string) error {

@@ -7,7 +7,7 @@
 Save the following LaunchAgent plist to `~/Library/LaunchAgents/net.liujiacai.menshen.plist`. By default, it expects the binary at `~/.local/bin/menshen` and the config at `~/.config/menshen/config.toml`:
 
 ```xml
-{{#include ../configs/net.liujiacai.menshen.plist}}
+{{#include ./configs/net.liujiacai.menshen.plist}}
 ```
 
 Then load and manage the agent with `launchctl`:
@@ -30,7 +30,7 @@ launchctl unload ~/Library/LaunchAgents/net.liujiacai.menshen.plist
 Save the following unit file to `/etc/systemd/system/menshen.service` and replace `YOUR_USER` with your system username:
 
 ```ini
-{{#include ../configs/menshen.service}}
+{{#include ./configs/menshen.service}}
 ```
 
 Then enable and manage the service with `systemctl`:

@@ -37,10 +37,10 @@ run:
 	go run main.go -config docs/configs/config.toml
 
 docs:
-	mdbook build docs
+	mdbook build
 
 docs-serve:
-	mdbook serve docs --open
+	mdbook serve --open
 
 # Recursively convert PNGs under DIR to WebP (originals kept): make webp DIR=docs
 DIR ?= docs

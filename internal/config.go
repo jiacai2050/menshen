@@ -90,6 +90,7 @@ type CLIOptions struct {
 	ConfigPath string
 	Version    bool
 	GenConfig  bool
+	AgyHook    bool
 }
 
 func ParseCLI(args []string, output io.Writer) (CLIOptions, error) {
@@ -100,6 +101,7 @@ func ParseCLI(args []string, output io.Writer) (CLIOptions, error) {
 	flagSet.StringVar(&options.ConfigPath, "config", options.ConfigPath, "path to TOML config file")
 	flagSet.BoolVar(&options.Version, "version", false, "print version information")
 	flagSet.BoolVar(&options.GenConfig, "gen-config", false, "print default config to stdout")
+	flagSet.BoolVar(&options.AgyHook, "agy-hook", false, "run as an Antigravity PostInvocation hook (reads stdin, ingests to menshen)")
 
 	if err := flagSet.Parse(args[1:]); err != nil {
 		return options, err

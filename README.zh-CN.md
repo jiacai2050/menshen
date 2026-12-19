@@ -36,6 +36,7 @@ flowchart LR
 - **Key 集中管理**：所有上游密钥只存放在本地一份 `config.toml` 里，不经过任何第三方云代理；客户端只会看到本地网关 token（也可以透传自己的密钥）。
 - **自动路由与容灾**：用 glob 模式把模型路由到带权重的主 provider 和冷备 provider，支持模型名改写、错误与 `429` 限流时的重试和请求对冲——在你的客户端感知到失败之前完成切换。
 - **会话跨 Agent 同步**：Claude Code、Cursor 或任何 OpenAI/Anthropic SDK 的流量会被重建成完整会话时间线：每一轮对话、工具调用、重试、上下文压缩。导出为 Markdown/JSON，换一个 Agent 接着聊。
+- **Agent 集成**：对于无法自定义 base URL 的 Agent，menshen 通过其原生 hook 捕获模型调用，而非代理转发。目前已支持 [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html)（`menshen -agy-hook`），后续会支持更多 Agent。
 
 | 总览与趋势 | 审计日志 |
 | :---: | :---: |
@@ -136,6 +137,7 @@ curl http://localhost:8080/v1/messages \
 - [容灾](https://jiacai2050.github.io/menshen/docs/failover.html)
 - [缓存](https://jiacai2050.github.io/menshen/docs/caching.html)
 - [Dashboard](https://jiacai2050.github.io/menshen/docs/dashboard.html)
+- [Antigravity 集成](https://jiacai2050.github.io/menshen/docs/antigravity.html)
 - [部署](https://jiacai2050.github.io/menshen/docs/deployment.html)
 - [开发](https://jiacai2050.github.io/menshen/docs/development.html)
 

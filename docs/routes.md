@@ -48,7 +48,7 @@ With this config:
 >
 > To dry-run a model name against your live rules without upstream traffic, use the dashboard's Route Tester (`http://localhost:8081/routes`) or `GET /__report/route-test?model=<name>&path=/chat/completions`. Both show the winning pattern, `*` captures, rewritten model, and primary/standby targets.
 
-![Route Tester](../screenshot/route-tester.webp)
+![Route Tester](./screenshot/route-tester.webp)
 
 ## 1. How a request is routed
 

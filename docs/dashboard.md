@@ -4,9 +4,9 @@
 
 ## 1. Overview and audit logs
 
-The Overview page (`/` or `/overview`) shows summary totals (requests, cache hit rate, total tokens, prompt tokens, completion tokens, and upstream prompt-cached tokens) over a selectable window (7, 14, 30, or 90 days), daily charts for requests and tokens, and per-provider and per-model breakdowns.
+The Overview page (`/` or `/overview`) shows summary KPIs (total requests, cache hits, prompt tokens split into fresh vs upstream-cached, completion tokens, and tokens saved by the response cache) over a selectable window (7, 14, 30, or 90 days), daily charts for requests, tokens, and cache savings, and per-provider and per-model breakdowns.
 
-![Overview](../screenshot/overview.webp)
+![Overview](./screenshot/overview.webp)
 
 ### Streaming usage extraction
 
@@ -19,7 +19,7 @@ Many clients set `stream: true` without asking the upstream for usage stats. `me
 
 Search individual log entries server-side by request ID, model, provider, path, or prompt preview, and filter by status class (2xx/4xx/5xx/499). Results are paginated (100 per page, "Load more" appends). Opening `/logs/<request_id>` shows structured conversation messages with collapsible reasoning/thinking blocks, tool calls, tool results, and raw JSON. A log entry can be deleted from its detail view; child rows (response, usage, bodies, session turn) are removed by cascade.
 
-![Audit logs](../screenshot/logs.webp)
+![Audit logs](./screenshot/logs.webp)
 
 ## 2. Sessions and workflow aggregation (`/sessions`)
 
@@ -27,7 +27,7 @@ A single Coding Agent run (Claude Code, Cursor, Cline, or a custom agent) often 
 
 `menshen` groups these flat requests into chronological multi-turn sessions automatically, surviving multi-day pauses, gateway restarts, mid-session model switches, and context compactions.
 
-![Sessions workspace](../screenshot/sessions.webp)
+![Sessions workspace](./screenshot/sessions.webp)
 
 ### Architecture: classify on write, zero-BLOB list reads
 

@@ -18,6 +18,8 @@
 │   ├── cache.go                # Cache eligibility & completeness guards
 │   ├── sessions.go             # 4-tier prefix hash chain session indexer & timeline builder
 │   ├── storage.go              # SQLite WAL persistence, async write worker & retention cleanup
+│   ├── agy_ingest.go           # /__ingest/agy handler for captured Antigravity exchanges
+│   ├── agy/                    # Antigravity hook client (transcript mapping, cursor, spool)
 │   └── web/                    # Embedded offline Web UI (Overview, Sessions, Logs, Route Tester, Config)
 └── docs/
     ├── configs/

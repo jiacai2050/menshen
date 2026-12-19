@@ -3,7 +3,7 @@ title = "menshen Documentation"
 description = "Documentation for menshen (门神), a lightweight, local-first AI Gateway in Go."
 authors = ["Jiacai Liu"]
 language = "en"
-src = "src"
+src = "docs"
 
 [build]
 build-dir = "html"
@@ -13,4 +13,4 @@ default-theme = "light"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/jiacai2050/menshen"
 edit-url-template = "https://github.com/jiacai2050/menshen/edit/main/docs/{path}"
-additional-js = ["theme/mermaid-init.js"]
+additional-js = ["docs/theme/mermaid-init.js"]
