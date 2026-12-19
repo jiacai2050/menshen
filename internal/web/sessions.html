@@ -38,11 +38,21 @@
                     </svg>
                     <input type="search" class="search-input" aria-label="Search sessions" placeholder="Filter prompt, model, provider..." x-model="searchQuery">
                 </div>
-                <div class="sidebar-subbar">
+                <div class="sidebar-subbar" style="flex-wrap: wrap; gap: 0.4rem;">
                     <label class="toggle-check">
                         <input type="checkbox" x-model="multiTurnOnly" @change="fetchSessions()">
-                        <span>Multi-turn only</span>
+                        <span>Multi-turn</span>
                     </label>
+                    <label class="toggle-check">
+                        <input type="checkbox" x-model="errorsOnly" @change="fetchSessions()">
+                        <span>Errors</span>
+                    </label>
+                    <select class="period-select" aria-label="Provider filter" style="height: 26px; font-size: 0.78rem; padding: 0 0.4rem; margin-left: auto; max-width: 120px;" x-model="providerFilter" @change="fetchSessions()">
+                        <option value="">All providers</option>
+                        <template x-for="prov in availableProviders()" :key="prov">
+                            <option :value="prov" x-text="prov"></option>
+                        </template>
+                    </select>
                     <button type="button" class="icon-btn" title="Refresh sessions" aria-label="Refresh sessions" @click="fetchSessions()" :disabled="loading">
                         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
@@ -146,6 +156,9 @@
                                 <button type="button" role="tab" :aria-selected="viewMode === 'timeline'" :class="viewMode === 'timeline' ? 'active' : ''" @click="viewMode = 'timeline'">Timeline</button>
                                 <button type="button" role="tab" :aria-selected="viewMode === 'raw'" :class="viewMode === 'raw' ? 'active' : ''" @click="viewMode = 'raw'">JSON</button>
                             </div>
+                            <button type="button" class="btn" x-show="viewMode === 'timeline' && (selectedSession.steps?.length || 0) > 1" @click="jumpToLatest()" title="Jump to latest turn">
+                                <span>Latest &darr;</span>
+                            </button>
                             <button type="button" class="btn" x-show="viewMode === 'timeline' && (selectedSession.steps?.length || 0) > 0" @click="toggleAllSteps()">
                                 <span x-text="allVisibleStepsCollapsed() ? 'Expand all' : 'Collapse all'"></span>
                             </button>

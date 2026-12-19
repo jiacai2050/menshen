@@ -3,6 +3,7 @@ package menshen
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -620,6 +621,87 @@ func (s *Storage) DailyUsage(days int) ([]DailyUsage, error) {
 	return results, nil
 }
 
+type durationStats struct {
+	avg int64
+	p50 int64
+	p95 int64
+}
+
+func percentileSorted(sorted []int64, p float64) int64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	if n == 1 {
+		return sorted[0]
+	}
+	pos := float64(n-1) * p
+	lo := int(math.Floor(pos))
+	hi := int(math.Ceil(pos))
+	if hi >= n {
+		hi = n - 1
+	}
+	if lo == hi {
+		return sorted[lo]
+	}
+	frac := pos - float64(lo)
+	return sorted[lo] + int64(math.Round(float64(sorted[hi]-sorted[lo])*frac))
+}
+
+// durationStatsByGroup computes avg/p50/p95 duration (ms) for non-cache
+// requests grouped by either "model" or "provider".
+func (s *Storage) durationStatsByGroup(days int, column string) (map[string]durationStats, error) {
+	var expr string
+	switch column {
+	case "model":
+		expr = "COALESCE(NULLIF(rl.model, ''), '(unknown)')"
+	case "provider":
+		expr = "COALESCE(NULLIF(rl.provider, ''), '(unknown)')"
+	default:
+		return nil, fmt.Errorf("unsupported group column: %s", column)
+	}
+
+	rows, err := s.db.Query(`
+		SELECT `+expr+` AS grp, rs.duration_ms
+		FROM request_logs rl
+		JOIN response_logs rs ON rs.request_id = rl.id
+		WHERE rl.created_at >= (unixepoch('now', ?) * 1000)
+		  AND rs.from_cache = 0
+	`, fmt.Sprintf("-%d days", days))
+	if err != nil {
+		return nil, fmt.Errorf("query durations by %s: %w", column, err)
+	}
+	defer rows.Close()
+
+	grouped := make(map[string][]int64)
+	for rows.Next() {
+		var key string
+		var ms int64
+		if err := rows.Scan(&key, &ms); err != nil {
+			return nil, fmt.Errorf("scan duration by %s: %w", column, err)
+		}
+		grouped[key] = append(grouped[key], ms)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate durations by %s: %w", column, err)
+	}
+
+	stats := make(map[string]durationStats, len(grouped))
+	for key, vals := range grouped {
+		slices.Sort(vals)
+		var sum int64
+		for _, v := range vals {
+			sum += v
+		}
+		stats[key] = durationStats{
+			avg: sum / int64(len(vals)),
+			p50: percentileSorted(vals, 0.50),
+			p95: percentileSorted(vals, 0.95),
+		}
+	}
+	return stats, nil
+}
+
 func (s *Storage) ModelUsageReports(days int) ([]ModelUsageReport, error) {
 	rows, err := s.db.Query(`
 		SELECT
@@ -629,7 +711,14 @@ func (s *Storage) ModelUsageReports(days int) ([]ModelUsageReport, error) {
 			SUM(COALESCE(ul.prompt_tokens, 0)) AS prompt_tokens,
 			SUM(COALESCE(ul.completion_tokens, 0)) AS completion_tokens,
 			SUM(COALESCE(ul.total_tokens, 0)) AS total_tokens,
-			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens
+			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens,
+			SUM(CASE WHEN rs.from_cache = 1 THEN COALESCE((
+				SELECT oul.total_tokens FROM usage_logs oul
+				WHERE oul.request_id = rs.cache_hit_request_id
+			), 0) ELSE 0 END) AS saved_tokens,
+			SUM(CASE WHEN rs.status_code >= 400 THEN 1 ELSE 0 END) AS error_count,
+			SUM(CASE WHEN rs.status_code = 429 THEN 1 ELSE 0 END) AS status_429_count,
+			SUM(CASE WHEN rs.status_code = 499 THEN 1 ELSE 0 END) AS status_499_count
 		FROM request_logs rl
 		JOIN response_logs rs ON rs.request_id = rl.id
 		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
@@ -653,6 +742,10 @@ func (s *Storage) ModelUsageReports(days int) ([]ModelUsageReport, error) {
 			&report.CompletionTokens,
 			&report.TotalTokens,
 			&report.CachedTokens,
+			&report.SavedTokens,
+			&report.ErrorCount,
+			&report.Status429Count,
+			&report.Status499Count,
 		); err != nil {
 			return nil, fmt.Errorf("scan model usage report: %w", err)
 		}
@@ -661,6 +754,18 @@ func (s *Storage) ModelUsageReports(days int) ([]ModelUsageReport, error) {
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate model usage report: %w", err)
+	}
+
+	durStats, err := s.durationStatsByGroup(days, "model")
+	if err != nil {
+		return nil, err
+	}
+	for i := range reports {
+		if st, ok := durStats[reports[i].Model]; ok {
+			reports[i].AvgDurationMS = st.avg
+			reports[i].P50DurationMS = st.p50
+			reports[i].P95DurationMS = st.p95
+		}
 	}
 
 	return reports, nil
@@ -675,7 +780,14 @@ func (s *Storage) ProviderUsageReports(days int) ([]ProviderUsageReport, error) 
 			SUM(COALESCE(ul.prompt_tokens, 0)) AS prompt_tokens,
 			SUM(COALESCE(ul.completion_tokens, 0)) AS completion_tokens,
 			SUM(COALESCE(ul.total_tokens, 0)) AS total_tokens,
-			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens
+			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens,
+			SUM(CASE WHEN rs.from_cache = 1 THEN COALESCE((
+				SELECT oul.total_tokens FROM usage_logs oul
+				WHERE oul.request_id = rs.cache_hit_request_id
+			), 0) ELSE 0 END) AS saved_tokens,
+			SUM(CASE WHEN rs.status_code >= 400 THEN 1 ELSE 0 END) AS error_count,
+			SUM(CASE WHEN rs.status_code = 429 THEN 1 ELSE 0 END) AS status_429_count,
+			SUM(CASE WHEN rs.status_code = 499 THEN 1 ELSE 0 END) AS status_499_count
 		FROM request_logs rl
 		JOIN response_logs rs ON rs.request_id = rl.id
 		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
@@ -699,6 +811,10 @@ func (s *Storage) ProviderUsageReports(days int) ([]ProviderUsageReport, error) 
 			&report.CompletionTokens,
 			&report.TotalTokens,
 			&report.CachedTokens,
+			&report.SavedTokens,
+			&report.ErrorCount,
+			&report.Status429Count,
+			&report.Status499Count,
 		); err != nil {
 			return nil, fmt.Errorf("scan provider usage report: %w", err)
 		}
@@ -707,6 +823,18 @@ func (s *Storage) ProviderUsageReports(days int) ([]ProviderUsageReport, error) 
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate provider usage report: %w", err)
+	}
+
+	durStats, err := s.durationStatsByGroup(days, "provider")
+	if err != nil {
+		return nil, err
+	}
+	for i := range reports {
+		if st, ok := durStats[reports[i].Provider]; ok {
+			reports[i].AvgDurationMS = st.avg
+			reports[i].P50DurationMS = st.p50
+			reports[i].P95DurationMS = st.p95
+		}
 	}
 
 	return reports, nil
@@ -815,6 +943,13 @@ func (s *Storage) backfillSessionTurnsBatch(limit int) (int, error) {
 }
 
 func (s *Storage) Sessions(days int, minTurns int, limit int, offset int) ([]SessionSummary, error) {
+	return s.SessionsFiltered(days, minTurns, limit, offset, false, "")
+}
+
+// SessionsFiltered lists sessions, optionally restricted to those with errors
+// and/or those that used a given provider. Filtering happens in SQL so it stays
+// correct across pagination, not just within the loaded page.
+func (s *Storage) SessionsFiltered(days int, minTurns int, limit int, offset int, errorsOnly bool, provider string) ([]SessionSummary, error) {
 	if minTurns <= 0 {
 		minTurns = 2
 	}
@@ -825,7 +960,7 @@ func (s *Storage) Sessions(days int, minTurns int, limit int, offset int) ([]Ses
 		offset = 0
 	}
 
-	rows, err := s.db.Query(`
+	query := `
 		SELECT
 			st.session_id,
 			COALESCE((SELECT st2.title FROM session_turns st2 WHERE st2.session_id = st.session_id ORDER BY st2.created_at ASC LIMIT 1), '') AS title,
@@ -851,12 +986,25 @@ func (s *Storage) Sessions(days int, minTurns int, limit int, offset int) ([]Ses
 			SELECT session_id
 			FROM session_turns
 			WHERE created_at >= (unixepoch('now', ?) * 1000)
-		)
-		GROUP BY st.session_id
-		HAVING COUNT(*) >= ?
-		ORDER BY last_active_at DESC
-		LIMIT ? OFFSET ?
-	`, fmt.Sprintf("-%d days", days), minTurns, limit, offset)
+		)`
+	args := []any{fmt.Sprintf("-%d days", days)}
+	if provider != "" {
+		query += ` AND st.session_id IN (
+			SELECT st2.session_id FROM session_turns st2
+			JOIN request_logs rl2 ON rl2.id = st2.request_id
+			WHERE rl2.provider = ?
+		)`
+		args = append(args, provider)
+	}
+	query += ` GROUP BY st.session_id HAVING COUNT(*) >= ?`
+	args = append(args, minTurns)
+	if errorsOnly {
+		query += ` AND SUM(st.has_error) > 0`
+	}
+	query += ` ORDER BY last_active_at DESC LIMIT ? OFFSET ?`
+	args = append(args, limit, offset)
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query sessions: %w", err)
 	}

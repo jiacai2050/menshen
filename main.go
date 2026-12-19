@@ -117,8 +117,7 @@ func run(configPath string) error {
 	}
 	handler.SetVersion(Version)
 
-	log.Printf("menshen API started on %s", cfg.Listen)
-	log.Printf("menshen Dashboard started on %s", cfg.DashboardListen)
+	log.Printf("menshen %s started (API: %s, Dashboard: %s)", Version, cfg.Listen, cfg.DashboardListen)
 	for _, provider := range sortedProviders(cfg.Providers) {
 		log.Printf("  provider[%s]: %s (capabilities=%v)", provider.Name, provider.BaseURL, provider.Capabilities)
 	}

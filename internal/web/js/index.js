@@ -19,7 +19,6 @@ function overviewPage() {
         error: '',
         requestsChart: null,
         usageChart: null,
-        cacheSavingsChart: null,
         init() {
             const urlParams = new URLSearchParams(window.location.search);
             if (urlParams.has('days')) {
@@ -68,7 +67,6 @@ function overviewPage() {
             if (!this.daily || this.daily.length === 0) return;
             this.renderRequestsChart();
             this.renderTokensChart();
-            this.renderCacheSavingsChart();
         },
         renderRequestsChart() {
             const canvas = document.getElementById('requestsChart');
@@ -156,51 +154,31 @@ function overviewPage() {
                 }
             });
         },
-        renderCacheSavingsChart() {
-            const canvas = document.getElementById('cacheSavingsChart');
-            if (!canvas) return;
-            const ctx = canvas.getContext('2d');
-            if (this.cacheSavingsChart) this.cacheSavingsChart.destroy();
-
-            const { isDark, textColor, gridColor } = chartTheme();
-            const savedBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
-            const hitsLine = isDark ? 'rgba(96, 165, 250, 0.95)' : 'rgba(29, 78, 216, 0.95)';
-
-            this.cacheSavingsChart = new Chart(ctx, {
-                data: {
-                    labels: this.daily.map(d => d.date),
-                    datasets: [{
-                        type: 'bar',
-                        label: 'Tokens saved',
-                        data: this.daily.map(d => d.saved_tokens || 0),
-                        backgroundColor: savedBg,
-                        borderRadius: 3,
-                        yAxisID: 'y'
-                    }, {
-                        type: 'line',
-                        label: 'Cache hits',
-                        data: this.daily.map(d => d.cache_hits || 0),
-                        borderColor: hitsLine,
-                        backgroundColor: hitsLine,
-                        tension: 0.3,
-                        pointRadius: 2,
-                        yAxisID: 'y1'
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    interaction: { mode: 'index', intersect: false },
-                    scales: {
-                        x: { grid: { display: false }, ticks: { color: textColor } },
-                        y: { beginAtZero: true, position: 'left', grid: { color: gridColor }, ticks: { color: textColor }, title: { display: true, text: 'Tokens saved', color: textColor } },
-                        y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, ticks: { color: textColor, precision: 0 }, title: { display: true, text: 'Cache hits', color: textColor } }
-                    },
-                    plugins: {
-                        legend: { position: 'bottom', labels: { color: textColor, boxWidth: 10, padding: 14 } }
-                    }
-                }
-            });
+        hitRate() {
+            if (!this.summary.total_requests) return '0%';
+            return ((this.summary.cache_hits / this.summary.total_requests) * 100).toFixed(1) + '%';
+        },
+        errorRateLabel(row) {
+            if (!row.request_count) return '0%';
+            const errs = row.error_count || 0;
+            if (errs === 0) return '0%';
+            return ((errs / row.request_count) * 100).toFixed(1) + '%';
+        },
+        errorTitle(row) {
+            const errs = row.error_count || 0;
+            if (errs === 0) return 'No errors';
+            const parts = [`${errs} error(s)`];
+            if (row.status_429_count) parts.push(`429: ${row.status_429_count}`);
+            if (row.status_499_count) parts.push(`499: ${row.status_499_count}`);
+            return parts.join(' · ');
+        },
+        latencyLabel(row) {
+            if (!row.p50_duration_ms && !row.p95_duration_ms) return '-';
+            return `${formatDuration(row.p50_duration_ms)} / ${formatDuration(row.p95_duration_ms)}`;
+        },
+        latencyTitle(row) {
+            if (!row.avg_duration_ms && !row.p50_duration_ms && !row.p95_duration_ms) return 'Direct upstream latency';
+            return `avg ${formatDuration(row.avg_duration_ms)} · p50 ${formatDuration(row.p50_duration_ms)} · p95 ${formatDuration(row.p95_duration_ms)} (non-cache)`;
         }
     };
 }

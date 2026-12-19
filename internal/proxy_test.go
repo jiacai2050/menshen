@@ -1242,6 +1242,75 @@ func TestStorageUsageSummarySavedTokens(t *testing.T) {
 	}
 }
 
+func TestStorageBreakdownHealthAndSavedTokens(t *testing.T) {
+	storage, err := OpenStorage(StorageConfig{Path: filepath.Join(t.TempDir(), "breakdown.db")})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	defer storage.Close()
+
+	now := time.Now()
+	p80, c20, t100 := int64(80), int64(20), int64(100)
+	entries := []struct {
+		req   RequestLog
+		resp  ResponseLog
+		usage *UsageLog
+	}{
+		{
+			req:   RequestLog{ID: "r1", CreatedAt: now, Provider: "p1", Model: "gpt-4o", Path: "/chat/completions"},
+			resp:  ResponseLog{RequestID: "r1", StatusCode: 200, DurationMS: 100},
+			usage: &UsageLog{RequestID: "r1", PromptTokens: &p80, CompletionTokens: &c20, TotalTokens: &t100},
+		},
+		{
+			req:  RequestLog{ID: "r2", CreatedAt: now, Provider: "p1", Model: "gpt-4o", Path: "/chat/completions"},
+			resp: ResponseLog{RequestID: "r2", StatusCode: 429, DurationMS: 200},
+		},
+		{
+			req:  RequestLog{ID: "r3", CreatedAt: now, Provider: "p1", Model: "gpt-4o", Path: "/chat/completions"},
+			resp: ResponseLog{RequestID: "r3", StatusCode: 499, DurationMS: 300},
+		},
+		{
+			req:  RequestLog{ID: "r4", CreatedAt: now, Provider: "p1", Model: "gpt-4o", Path: "/chat/completions"},
+			resp: ResponseLog{RequestID: "r4", StatusCode: 200, DurationMS: 5, FromCache: true, CacheHitRequestID: "r1"},
+		},
+	}
+	for _, e := range entries {
+		if err := storage.saveExchangeSync(e.req, e.resp, e.usage); err != nil {
+			t.Fatalf("saveExchangeSync(%s): %v", e.req.ID, err)
+		}
+	}
+
+	providers, err := storage.ProviderUsageReports(7)
+	if err != nil {
+		t.Fatalf("ProviderUsageReports() error = %v", err)
+	}
+	if len(providers) != 1 {
+		t.Fatalf("len(providers) = %d, want 1", len(providers))
+	}
+	p := providers[0]
+	if p.SavedTokens != 100 || p.ErrorCount != 2 || p.Status429Count != 1 || p.Status499Count != 1 {
+		t.Errorf("provider health/saved = %+v, want saved=100 errs=2 (429=1,499=1)", p)
+	}
+	if p.AvgDurationMS != 200 || p.P50DurationMS != 200 || p.P95DurationMS != 290 {
+		t.Errorf("provider latency = avg=%d p50=%d p95=%d, want 200/200/290 (cache excluded, interpolated)", p.AvgDurationMS, p.P50DurationMS, p.P95DurationMS)
+	}
+
+	models, err := storage.ModelUsageReports(7)
+	if err != nil {
+		t.Fatalf("ModelUsageReports() error = %v", err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("len(models) = %d, want 1", len(models))
+	}
+	m := models[0]
+	if m.SavedTokens != 100 || m.ErrorCount != 2 || m.Status429Count != 1 || m.Status499Count != 1 {
+		t.Errorf("model health/saved = %+v, want saved=100 errs=2 (429=1,499=1)", m)
+	}
+	if m.AvgDurationMS != 200 || m.P50DurationMS != 200 || m.P95DurationMS != 290 {
+		t.Errorf("model latency = avg=%d p50=%d p95=%d, want 200/200/290 (cache excluded, interpolated)", m.AvgDurationMS, m.P50DurationMS, m.P95DurationMS)
+	}
+}
+
 func TestServeAPIHTTPFailoverShortCircuitsOnClientContextCanceled(t *testing.T) {
 	var cancel context.CancelFunc
 	serverPrimary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

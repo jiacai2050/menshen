@@ -648,8 +648,10 @@ func (g *Gateway) handleSessionsReport(w http.ResponseWriter, r *http.Request) {
 	minTurns := parsePositiveIntQuery(r, "min_turns", 2, 1000)
 	limit := parsePositiveIntQuery(r, "limit", 200, 1000)
 	offset := parseNonNegativeIntQuery(r, "offset", 0)
+	errorsOnly := r.URL.Query().Get("errors_only") == "true"
+	provider := r.URL.Query().Get("provider")
 
-	sessions, err := g.storage.Sessions(days, minTurns, limit, offset)
+	sessions, err := g.storage.SessionsFiltered(days, minTurns, limit, offset, errorsOnly, provider)
 	if err != nil {
 		logError("sessions report error: %v", err)
 		http.Error(w, "failed to query sessions", http.StatusInternalServerError)

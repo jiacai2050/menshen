@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -489,6 +490,47 @@ func TestBackfillSessionTurnsSkipsCacheHits(t *testing.T) {
 	}
 	if cnt != 1 {
 		t.Fatalf("normal request got %d session turns, want 1", cnt)
+	}
+}
+
+func TestSessionsFilteredErrorsAndProvider(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	now := time.Now()
+	resp := makeOpenAIRespBody(t, "ok", "", nil)
+
+	// Session A: provider p1, two healthy turns.
+	a1 := makeOpenAIReqBody(t, []map[string]any{{"role": "user", "content": "alpha task one"}})
+	saveTestTurn(t, st, "a1", now, "p1", "m", "/chat/completions", 200, a1, resp, 10)
+	a2 := makeOpenAIReqBody(t, []map[string]any{{"role": "user", "content": "alpha task one"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "more"}})
+	saveTestTurn(t, st, "a2", now.Add(time.Minute), "p1", "m", "/chat/completions", 200, a2, resp, 10)
+
+	// Session B: provider p2, two turns, second errored.
+	b1 := makeOpenAIReqBody(t, []map[string]any{{"role": "user", "content": "beta task two"}})
+	saveTestTurn(t, st, "b1", now, "p2", "m", "/chat/completions", 200, b1, resp, 10)
+	b2 := makeOpenAIReqBody(t, []map[string]any{{"role": "user", "content": "beta task two"}, {"role": "assistant", "content": "ok"}, {"role": "user", "content": "more"}})
+	saveTestTurn(t, st, "b2", now.Add(time.Minute), "p2", "m", "/chat/completions", 500, b2, resp, 10)
+
+	all, err := st.SessionsFiltered(7, 2, 50, 0, false, "")
+	if err != nil || len(all) != 2 {
+		t.Fatalf("unfiltered sessions = %d (err %v), want 2", len(all), err)
+	}
+
+	errsOnly, err := st.SessionsFiltered(7, 2, 50, 0, true, "")
+	if err != nil || len(errsOnly) != 1 {
+		t.Fatalf("errorsOnly sessions = %d (err %v), want 1", len(errsOnly), err)
+	}
+	if errsOnly[0].ErrorCount == 0 || !slices.Contains(errsOnly[0].Providers, "p2") {
+		t.Fatalf("errorsOnly session = %+v, want p2 with errors", errsOnly[0])
+	}
+
+	p1, err := st.SessionsFiltered(7, 2, 50, 0, false, "p1")
+	if err != nil || len(p1) != 1 || !slices.Contains(p1[0].Providers, "p1") {
+		t.Fatalf("provider p1 sessions = %+v (err %v), want 1 with p1", p1, err)
+	}
+
+	p2errs, err := st.SessionsFiltered(7, 2, 50, 0, true, "p2")
+	if err != nil || len(p2errs) != 1 {
+		t.Fatalf("p2+errors sessions = %d (err %v), want 1", len(p2errs), err)
 	}
 }
 

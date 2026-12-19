@@ -65,6 +65,13 @@ type ModelUsageReport struct {
 	CompletionTokens int64  `json:"completion_tokens"`
 	TotalTokens      int64  `json:"total_tokens"`
 	CachedTokens     int64  `json:"cached_tokens"`
+	SavedTokens      int64  `json:"saved_tokens"`
+	ErrorCount       int64  `json:"error_count"`
+	Status429Count   int64  `json:"status_429_count"`
+	Status499Count   int64  `json:"status_499_count"`
+	AvgDurationMS    int64  `json:"avg_duration_ms"`
+	P50DurationMS    int64  `json:"p50_duration_ms"`
+	P95DurationMS    int64  `json:"p95_duration_ms"`
 }
 
 type ProviderUsageReport struct {
@@ -75,6 +82,13 @@ type ProviderUsageReport struct {
 	CompletionTokens int64  `json:"completion_tokens"`
 	TotalTokens      int64  `json:"total_tokens"`
 	CachedTokens     int64  `json:"cached_tokens"`
+	SavedTokens      int64  `json:"saved_tokens"`
+	ErrorCount       int64  `json:"error_count"`
+	Status429Count   int64  `json:"status_429_count"`
+	Status499Count   int64  `json:"status_499_count"`
+	AvgDurationMS    int64  `json:"avg_duration_ms"`
+	P50DurationMS    int64  `json:"p50_duration_ms"`
+	P95DurationMS    int64  `json:"p95_duration_ms"`
 }
 
 type LogEntry struct {

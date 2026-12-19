@@ -541,6 +541,30 @@ function logsPage() {
             }).catch(() => { this.error = 'Clipboard copy failed'; });
         },
 
+        // Build a shell-safe curl command using placeholders so no secrets are
+        // embedded in the copied snippet.
+        buildCurlCommand(log) {
+            if (!log || !log.request_body) return '';
+            const quote = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+            const path = (log.path || '/chat/completions').startsWith('/')
+                ? (log.path || '/chat/completions')
+                : '/' + log.path;
+            const url = '${MENSHEN_BASE_URL:-http://127.0.0.1:8080}' + path;
+            const body = log.request_body;
+            return [
+                `curl -X POST "${url}"`,
+                `  -H 'Content-Type: application/json'`,
+                `  -H "Authorization: Bearer \${MENSHEN_TOKEN:-}"`,
+                `  --data-raw ${quote(body)}`
+            ].join(' \\\n');
+        },
+
+        copyCurl() {
+            const cmd = this.buildCurlCommand(this.selectedLog);
+            if (!cmd) return;
+            this.copyText(cmd, 'curl');
+        },
+
         // Download exact raw body: JSON for plain responses, text for SSE streams
         downloadCurrentBody() {
             const text = this.getCurrentRawBody();

@@ -43,7 +43,7 @@
             <div class="kpi-card">
                 <div class="kpi-label">Cache hits</div>
                 <div class="kpi-value" x-text="formatNumber(summary.cache_hits)"></div>
-                <div class="kpi-sub">no upstream call</div>
+                <div class="kpi-sub" x-text="hitRate() + ' · no upstream call'"></div>
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Prompt tokens</div>
@@ -79,14 +79,6 @@
                     <canvas id="usageChart"></canvas>
                 </div>
             </div>
-            <div class="panel panel-wide">
-                <div class="panel-head">
-                    <h2 class="panel-title">Cache Savings<span class="panel-hint" tabindex="0" aria-label="What is Cache Savings?" data-tip="Response cache hits replay the original response at zero upstream token cost. Bars = tokens saved per day (sum of total_tokens of the reused original requests); line = cache-hit request count per day.">ⓘ</span></h2>
-                </div>
-                <div class="chart-body">
-                    <canvas id="cacheSavingsChart"></canvas>
-                </div>
-            </div>
         </section>
 
         <!-- Provider & Model Breakdowns -->
@@ -102,6 +94,9 @@
                                 <th>Provider</th>
                                 <th class="num-col">Requests</th>
                                 <th class="num-col">Cache hits</th>
+                                <th class="num-col">Saved</th>
+                                <th class="num-col">Errors</th>
+                                <th class="num-col">Latency</th>
                                 <th class="num-col">Total tokens</th>
                                 <th class="num-col">Cached</th>
                             </tr>
@@ -109,7 +104,7 @@
                         <tbody>
                             <template x-if="providers.length === 0">
                                 <tr>
-                                    <td colspan="5" style="text-align: center; color: var(--ink-muted); padding: 2rem;">No provider usage data yet</td>
+                                    <td colspan="8" style="text-align: center; color: var(--ink-muted); padding: 2rem;">No provider usage data yet</td>
                                 </tr>
                             </template>
                             <template x-for="p in providers" :key="p.provider">
@@ -117,6 +112,9 @@
                                     <td style="font-weight: 600;" x-text="p.provider"></td>
                                     <td class="num-col" x-text="formatNumber(p.request_count)"></td>
                                     <td class="num-col" x-text="formatNumber(p.cache_hits)"></td>
+                                    <td class="num-col" style="color: var(--ink-secondary);" x-text="formatNumber(p.saved_tokens || 0)"></td>
+                                    <td class="num-col" :title="errorTitle(p)" :style="(p.error_count || 0) > 0 ? 'color: var(--status-err); font-weight: 500;' : 'color: var(--ink-muted);'" x-text="errorRateLabel(p)"></td>
+                                    <td class="num-col" :title="latencyTitle(p)" style="color: var(--ink-secondary); white-space: nowrap;" x-text="latencyLabel(p)"></td>
                                     <td class="num-col" x-text="formatNumber(p.total_tokens)"></td>
                                     <td class="num-col" style="color: var(--ink-secondary);" x-text="formatNumber(p.cached_tokens)"></td>
                                 </tr>
@@ -137,6 +135,9 @@
                                 <th>Model</th>
                                 <th class="num-col">Requests</th>
                                 <th class="num-col">Cache hits</th>
+                                <th class="num-col">Saved</th>
+                                <th class="num-col">Errors</th>
+                                <th class="num-col">Latency</th>
                                 <th class="num-col">Total tokens</th>
                                 <th class="num-col">Cached</th>
                             </tr>
@@ -144,7 +145,7 @@
                         <tbody>
                             <template x-if="models.length === 0">
                                 <tr>
-                                    <td colspan="5" style="text-align: center; color: var(--ink-muted); padding: 2rem;">No model usage data yet</td>
+                                    <td colspan="8" style="text-align: center; color: var(--ink-muted); padding: 2rem;">No model usage data yet</td>
                                 </tr>
                             </template>
                             <template x-for="m in models" :key="m.model">
@@ -152,6 +153,9 @@
                                     <td style="font-weight: 600;" x-text="m.model"></td>
                                     <td class="num-col" x-text="formatNumber(m.request_count)"></td>
                                     <td class="num-col" x-text="formatNumber(m.cache_hits)"></td>
+                                    <td class="num-col" style="color: var(--ink-secondary);" x-text="formatNumber(m.saved_tokens || 0)"></td>
+                                    <td class="num-col" :title="errorTitle(m)" :style="(m.error_count || 0) > 0 ? 'color: var(--status-err); font-weight: 500;' : 'color: var(--ink-muted);'" x-text="errorRateLabel(m)"></td>
+                                    <td class="num-col" :title="latencyTitle(m)" style="color: var(--ink-secondary); white-space: nowrap;" x-text="latencyLabel(m)"></td>
                                     <td class="num-col" x-text="formatNumber(m.total_tokens)"></td>
                                     <td class="num-col" style="color: var(--ink-secondary);" x-text="formatNumber(m.cached_tokens)"></td>
                                 </tr>

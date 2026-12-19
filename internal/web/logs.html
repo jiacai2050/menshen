@@ -148,6 +148,9 @@
                 </div>
 
                 <div class="stage-actions" x-show="selectedLog">
+                    <button type="button" class="btn" @click="copyCurl()" :disabled="!selectedLog?.request_body">
+                        <span x-text="copiedTarget === 'curl' ? 'Copied cURL' : 'Copy cURL'"></span>
+                    </button>
                     <button type="button" class="btn" @click="copyText(selectedLog?.id, 'id')">
                         <span x-text="copiedTarget === 'id' ? 'Copied ID' : 'Copy ID'"></span>
                     </button>

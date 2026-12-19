@@ -1031,10 +1031,6 @@ body.workspace-body {
     margin-bottom: 1.75rem;
 }
 
-.charts-grid .panel-wide {
-    grid-column: 1 / -1;
-}
-
 .panel {
     background: var(--bg-canvas);
     border: 1px solid var(--border-subtle);
@@ -1056,48 +1052,6 @@ body.workspace-body {
     font-size: var(--text-sm);
     font-weight: 600;
     color: var(--ink-primary);
-}
-
-.panel-hint {
-    position: relative;
-    margin-left: 0.4rem;
-    font-size: 0.85em;
-    font-weight: 400;
-    color: var(--ink-muted);
-    cursor: help;
-    outline: none;
-}
-
-.panel-hint::after {
-    content: attr(data-tip);
-    position: absolute;
-    left: 0;
-    top: calc(100% + 8px);
-    z-index: 30;
-    width: max-content;
-    max-width: min(340px, 80vw);
-    padding: 0.55rem 0.75rem;
-    background: var(--bg-canvas);
-    color: var(--ink-secondary);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-    font-size: 0.75rem;
-    font-weight: 400;
-    line-height: 1.5;
-    text-align: left;
-    white-space: normal;
-    opacity: 0;
-    visibility: hidden;
-    transition: opacity 0.12s ease;
-    pointer-events: none;
-}
-
-.panel-hint:hover::after,
-.panel-hint:focus::after,
-.panel-hint:focus-within::after {
-    opacity: 1;
-    visibility: visible;
 }
 
 .chart-body {

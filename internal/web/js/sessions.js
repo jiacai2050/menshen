@@ -8,6 +8,9 @@ function sessionsWorkspace() {
         hasMoreSessions: false,
         searchQuery: '',
         multiTurnOnly: true,
+        errorsOnly: false,
+        providerFilter: '',
+        providerOptions: [],
         activeSessionId: '',
         selectedSession: null,
         detailLoading: false,
@@ -60,10 +63,10 @@ function sessionsWorkspace() {
         async fetchSessions() {
             this.loading = true;
             try {
-                const minTurns = this.multiTurnOnly ? 2 : 1;
-                const data = await fetchJSON(`/__report/sessions?days=${this.days}&min_turns=${minTurns}&limit=200&offset=0`);
+                const data = await fetchJSON(this.sessionsQuery(0));
                 this.sessions = data || [];
                 this.hasMoreSessions = this.sessions.length === 200;
+                this.rememberProviders();
                 this.error = '';
             } catch (err) {
                 this.error = 'Failed to load sessions: ' + err.message;
@@ -77,16 +80,38 @@ function sessionsWorkspace() {
         async loadMoreSessions() {
             this.loading = true;
             try {
-                const minTurns = this.multiTurnOnly ? 2 : 1;
-                const data = await fetchJSON(`/__report/sessions?days=${this.days}&min_turns=${minTurns}&limit=200&offset=${this.sessions.length}`);
+                const data = await fetchJSON(this.sessionsQuery(this.sessions.length));
                 const batch = data || [];
                 this.sessions = this.sessions.concat(batch);
                 this.hasMoreSessions = batch.length === 200;
+                this.rememberProviders();
             } catch (err) {
                 this.error = 'Failed to load more sessions: ' + err.message;
             } finally {
                 this.loading = false;
             }
+        },
+
+        sessionsQuery(offset) {
+            const minTurns = this.multiTurnOnly ? 2 : 1;
+            let url = `/__report/sessions?days=${this.days}&min_turns=${minTurns}&limit=200&offset=${offset}`;
+            if (this.errorsOnly) url += '&errors_only=true';
+            if (this.providerFilter) url += '&provider=' + encodeURIComponent(this.providerFilter);
+            return url;
+        },
+
+        // Accumulate providers seen so the filter dropdown does not shrink when
+        // a provider filter narrows the loaded sessions.
+        rememberProviders() {
+            const set = new Set(this.providerOptions);
+            for (const s of this.sessions) {
+                for (const p of (s.providers || [])) if (p) set.add(p);
+            }
+            this.providerOptions = Array.from(set).sort();
+        },
+
+        availableProviders() {
+            return this.providerOptions;
         },
 
         filteredSessions() {
@@ -140,6 +165,18 @@ function sessionsWorkspace() {
                 next[step.request_id] = true;
             }
             this.collapsedSteps = next;
+        },
+
+        jumpToLatest() {
+            const total = this.selectedSession?.steps?.length || 0;
+            if (total === 0) return;
+            if (this.visibleSteps < total) {
+                this.visibleSteps = total;
+            }
+            this.$nextTick(() => {
+                const el = document.getElementById('stage-scroll');
+                if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+            });
         },
 
         async selectSession(id, pushState = true) {
