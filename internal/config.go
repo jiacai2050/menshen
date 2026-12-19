@@ -87,10 +87,11 @@ type CacheConfig struct {
 }
 
 type CLIOptions struct {
-	ConfigPath string
-	Version    bool
-	GenConfig  bool
-	AgyHook    bool
+	ConfigPath  string
+	Version     bool
+	GenConfig   bool
+	AgyHook     bool
+	CopilotHook bool
 }
 
 func ParseCLI(args []string, output io.Writer) (CLIOptions, error) {
@@ -102,6 +103,7 @@ func ParseCLI(args []string, output io.Writer) (CLIOptions, error) {
 	flagSet.BoolVar(&options.Version, "version", false, "print version information")
 	flagSet.BoolVar(&options.GenConfig, "gen-config", false, "print default config to stdout")
 	flagSet.BoolVar(&options.AgyHook, "agy-hook", false, "run as an Antigravity PostInvocation hook (reads stdin, ingests to menshen)")
+	flagSet.BoolVar(&options.CopilotHook, "copilot-hook", false, "run as a GitHub Copilot CLI hook (reads stdin, ingests to menshen)")
 
 	if err := flagSet.Parse(args[1:]); err != nil {
 		return options, err

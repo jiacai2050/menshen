@@ -11,24 +11,40 @@ Built for coding-agent workflows: centralized key management, model routing with
 ```mermaid
 flowchart LR
     classDef gateway stroke:#c92a2a,stroke-width:2px;
-    classDef local stroke:#0066cc,stroke-width:2px;
+    classDef local stroke:#0066cc,stroke-width:1.5px;
+    classDef ext stroke:#6b7280,stroke-width:1.2px;
 
-    Clients["Clients & Agents<br/>(SDKs · Cursor · Claude Code)"]
-    Upstreams["Upstream Providers<br/>(OpenAI · Anthropic · DeepSeek · OpenRouter · Ollama)"]
-
-    subgraph SG_Local ["Local Control Plane"]
+    subgraph SG_Clients ["Clients & Agents"]
         direction TB
-        GW["menshen<br/>(:8080 Proxy · :8081 Web UI)"]
-        CFG["config.toml"] --- GW
-        GW --- DB[("SQLite WAL")]
+        ProxyClients["Proxy Clients<br/>SDKs · Cursor · Claude Code"]
+        HookAgents["Hook Agents<br/>Antigravity · Copilot CLI"]
     end
-    style SG_Local stroke:#0066cc,stroke-width:1.5px;
+    style SG_Clients stroke:#6b7280,stroke-width:1.2px,stroke-dasharray:4 4;
 
-    Clients -->|"OpenAI / Anthropic API"| GW
-    GW -->|"Auth & Model Rewrite"| Upstreams
+    subgraph SG_Local ["Local Control Plane (menshen)"]
+        direction TB
+        GW["API Gateway (:8080)<br/>Auth · Route · Failover · Cache"]
+        DB[("SQLite WAL<br/>Logs · Sessions · Usage")]
+        UI["Dashboard (:8081)<br/>Trends · Logs · Route Tester"]
+        GW --> DB
+        DB --> UI
+    end
+    style SG_Local stroke:#0066cc,stroke-width:2px;
+
+    subgraph SG_Upstreams ["Upstream Providers"]
+        direction TB
+        Cloud["Cloud APIs<br/>OpenAI · Anthropic · DeepSeek"]
+        Other["OpenRouter · Ollama<br/>Compatible APIs"]
+    end
+    style SG_Upstreams stroke:#6b7280,stroke-width:1.2px,stroke-dasharray:4 4;
+
+    ProxyClients -->|"OpenAI / Anthropic API"| GW
+    HookAgents -.->|"POST /__ingest"| GW
+    GW -->|"Auth & Rewrite"| SG_Upstreams
 
     class GW gateway;
-    class CFG,DB local;
+    class DB,UI local;
+    class ProxyClients,HookAgents,Cloud,Other ext;
 ```
 
 ## Highlights
@@ -36,7 +52,7 @@ flowchart LR
 - **Centralized Key Management**: All upstream keys live in one local `config.toml`; clients only see a local gateway token (or pass their own keys through). Keys never leave your machine, and no third-party cloud proxy is involved.
 - **Automatic Routing & Failover**: Glob patterns route models to weighted primaries and cold standbys, with model-name rewriting, retries, and request hedging on errors and `429` rate limits, before your client sees a failure.
 - **Session Sync Across Agents**: Traffic from Claude Code, Cursor, or any OpenAI/Anthropic SDK is reassembled into full conversation timelines: every turn, tool call, retry, and context compaction. Export as Markdown/JSON and continue the same conversation in a different agent.
-- **Agent Integrations**: For agents that can't point at a custom base URL, menshen captures their model calls through native hooks instead of proxying. [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html) is supported today via `menshen -agy-hook`, with more agents planned.
+- **Agent Integrations**: For agents that can't point at a custom base URL, menshen captures their model calls through native hooks (`POST /__ingest`) instead of proxying. [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html) (`menshen -agy-hook`) and [GitHub Copilot CLI](https://jiacai2050.github.io/menshen/docs/copilot.html) (`menshen -copilot-hook`) are supported today.
 
 | Overview & Trends | Audit Logs |
 | :---: | :---: |
@@ -138,6 +154,7 @@ Full guides and architecture deep-dives are available in the **[menshen Document
 - [Caching](https://jiacai2050.github.io/menshen/docs/caching.html)
 - [Dashboard](https://jiacai2050.github.io/menshen/docs/dashboard.html)
 - [Antigravity Capture](https://jiacai2050.github.io/menshen/docs/antigravity.html)
+- [GitHub Copilot CLI Capture](https://jiacai2050.github.io/menshen/docs/copilot.html)
 - [Deployment](https://jiacai2050.github.io/menshen/docs/deployment.html)
 - [Development](https://jiacai2050.github.io/menshen/docs/development.html)
 

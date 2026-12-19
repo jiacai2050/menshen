@@ -6,14 +6,14 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jiacai2050/menshen/internal/agy"
+	"github.com/jiacai2050/menshen/internal/hookutil"
 )
 
-const agyIngestPath = "/__ingest/agy"
+const ingestPath = hookutil.IngestPath
 
-// handleAgyIngest stores a captured Antigravity model invocation. Idempotent on
-// payload id; turns are grouped under the payload's explicit session id.
-func (g *Gateway) handleAgyIngest(w http.ResponseWriter, r *http.Request) {
+// handleIngest stores a captured agent model invocation (Antigravity, Copilot,
+// etc.). Idempotent on payload id; turns are grouped under the explicit session id.
+func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -23,7 +23,7 @@ func (g *Gateway) handleAgyIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to read body", http.StatusBadRequest)
 		return
 	}
-	var p agy.Payload
+	var p hookutil.Payload
 	if err := json.Unmarshal(body, &p); err != nil {
 		http.Error(w, "invalid JSON payload", http.StatusBadRequest)
 		return

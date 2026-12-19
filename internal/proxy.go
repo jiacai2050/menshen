@@ -255,8 +255,8 @@ func (g *Gateway) ServeAPIHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if r.URL.Path == agyIngestPath {
-		g.handleAgyIngest(w, r)
+	if r.URL.Path == ingestPath {
+		g.handleIngest(w, r)
 		return
 	}
 

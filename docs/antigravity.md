@@ -28,7 +28,7 @@ After each model invocation Antigravity fires `PostInvocation`, passing a JSON p
 
 1. Reads the payload and the transcript.
 2. Selects only **new** `PLANNER_RESPONSE` steps (one per model invocation), tracking progress by the global `step_index`. `USER_INPUT` and tool-result (`GENERIC`) steps are not separate records; they fold into the next turn's reconstructed request.
-3. Maps each step to an exchange and `POST`s it to `/__ingest/agy` on the main listener (behind gateway auth).
+3. Maps each step to an exchange and `POST`s it to `/__ingest` on the main listener (behind gateway auth).
 4. Is **fail-open**: it always prints `{}` and exits 0, so a capture failure never blocks the agent.
 
 Ingestion is **idempotent** on the request id `agy-<conversationId>-<step_index>` (atomic `INSERT OR IGNORE`), and turns are grouped under an **explicit session id** equal to `conversationId`.

@@ -17,10 +17,12 @@
 # Integrations
 
 - [Antigravity](./antigravity.md)
+- [GitHub Copilot CLI](./copilot.md)
 
 # Internals
 
 - [Cache Design](./internals/cache-design.md)
 - [Sessions Design](./internals/sessions-design.md)
 - [Antigravity Ingest](./internals/agy-ingest.md)
+- [Copilot Ingest](./internals/copilot-ingest.md)
 - [Development & Benchmarking](./internals/benchmark.md)

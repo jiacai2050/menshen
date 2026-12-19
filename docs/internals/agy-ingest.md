@@ -2,7 +2,7 @@
 
 把 Antigravity（Google 反重力 agent）的模型调用记录进 menshen DB，复用现有 logs / sessions / usage 仪表盘。
 
-> 状态：**已实现**（客户端 `internal/agy/` + `menshen -agy-hook`；服务端 `internal/agy_ingest.go` + `/__ingest/agy`）。用户指南见 `docs/antigravity.md`。下文保留设计决策；已按推荐默认落地（显式 session_id、重建 OpenAI body、工具输出预览、短超时 POST+spool），并修复了 review 提出的 6 项问题（原子幂等、retrySpool 永久/可重试区分、cursor defer 保存、IPv6 host、路径校验、空 Args）。数据源样本见 `devlogs/`。
+> 状态：**已实现**（客户端 `internal/agy/` + `menshen -agy-hook`；服务端 `internal/ingest.go` + `/__ingest`）。用户指南见 `docs/antigravity.md`。下文保留设计决策；已按推荐默认落地（显式 session_id、重建 OpenAI body、工具输出预览、短超时 POST+spool），并修复了 review 提出的 6 项问题（原子幂等、retrySpool 永久/可重试区分、cursor defer 保存、IPv6 host、路径校验、空 Args）。数据源样本见 `devlogs/`。
 
 ## 0. 目标与数据流
 
@@ -11,7 +11,7 @@ Antigravity 每次模型调用后
   → PostInvocation hook
   → capture 工具读 transcript_full.jsonl，按 step_index 取新增 PLANNER_RESPONSE
   → 映射成 menshen exchange（usage 用 transcript 上报值）
-  → POST /__ingest/agy（主 listen，网关鉴权，幂等）
+  → POST /__ingest（主 listen，网关鉴权，幂等）
   → menshen SaveExchange 落库 + session 索引
 ```
 
@@ -31,17 +31,17 @@ Antigravity 每次模型调用后
 | hook 阻塞 | 短超时 POST + 失败 spool 本地文件待重试，**始终 exit 0 / `{}`** | 纯异步 spool + 独立 daemon（更复杂） |
 | 状态记录 | **本地 JSON 文件（每会话一个，已定）** | menshen 光标查询（多端点 + 往返，弃） |
 | 工具输出 | 默认存 transcript 预览；可选读 `steps/N/output.txt` 全量 | 全量更大更慢 |
-| **端点位置** | **主 listen（API listener），path `/__ingest/agy`**（已定） | dashboard listener（弃） |
+| **端点位置** | **主 listen（API listener），path `/__ingest`**（已定） | dashboard listener（弃） |
 
 ## 2. Ingest API 契约
 
-- **Path**：`POST /__ingest/agy`
+- **Path**：`POST /__ingest`
 - **Listener**：**主 listen**（`ServeAPIHTTP`，如 `:8080`），**不是** dashboard listener
 - **鉴权**：沿用网关 auth。`auth.enable=true` 时需 `Authorization: Bearer <token>` 或 `x-api-key: <token>`；capture 必须带 token
 - **注册位置**：`ServeAPIHTTP` 鉴权检查之后、`findProtocol` 分发之前：
   ```go
-  if r.URL.Path == "/__ingest/agy" {
-      g.handleAgyIngest(w, r)
+  if r.URL.Path == "/__ingest" {
+      g.handleIngest(w, r)
       return
   }
   ```
@@ -113,7 +113,7 @@ total_tokens      = input_tokens + cache_read_tokens + output_tokens
 1. 读 stdin payload → 拿 `conversationId`、`transcriptPath`
 2. 读状态文件（按 conv 记录 `last_step_index`）
 3. 解析 transcript，取 `step_index > last` 的 **PLANNER_RESPONSE**
-4. 对每个新 step：重建 request/response + usage → `POST /__ingest/agy`（短超时，带网关 token）
+4. 对每个新 step：重建 request/response + usage → `POST /__ingest`（短超时，带网关 token）
 5. 成功 → 更新 `last_step_index`；失败 → spool 到本地文件，下次重试
 6. 始终输出 `{}`、exit 0（fail-open，不阻塞 agent）
 
@@ -150,8 +150,8 @@ internal/agy/        # 仅 hook 客户端
 ```
 
 server 端（internal 包）：
-- `internal/agy_ingest.go`（新）：`handleAgyIngest`——解码 `agy.Payload` → 转 RequestLog/ResponseLog/UsageLog → 幂等 + 显式 session → 复用 `SaveExchange`
-- `internal/proxy.go`：`ServeAPIHTTP` 鉴权后注册 `/__ingest/agy` → `g.handleAgyIngest`
+- `internal/ingest.go`（新）：`handleIngest`——解码 `agy.Payload` → 转 RequestLog/ResponseLog/UsageLog → 幂等 + 显式 session → 复用 `SaveExchange`
+- `internal/proxy.go`：`ServeAPIHTTP` 鉴权后注册 `/__ingest` → `g.handleIngest`
 - `internal/storage.go`：显式 session_id 落库支持（小改）
 - `internal/config.go`：`CLIOptions.AgyHook` + `-agy-hook` flag
 - `main.go`：`-agy-hook` 分发→读 config 推导 endpoint/token→`agy.RunAgyHook(endpoint, token)`（fail-open）
@@ -169,13 +169,13 @@ server 端（internal 包）：
 | `internal/agy/mapping.go`（新） | transcript → Payload 映射 |
 | `internal/agy/state.go`（新） | 本地状态文件 + spool |
 | `internal/agy/types.go`（新） | Payload 契约 |
-| `internal/agy_ingest.go`（新） | server handler `handleAgyIngest` + 幂等 + 显式 session |
-| `internal/proxy.go` | `ServeAPIHTTP` 注册 `/__ingest/agy` |
+| `internal/ingest.go`（新） | server handler `handleIngest` + 幂等 + 显式 session |
+| `internal/proxy.go` | `ServeAPIHTTP` 注册 `/__ingest` |
 | `internal/storage.go` | 显式 session_id 落库支持 |
 | `internal/config.go` | `CLIOptions.AgyHook` + `-agy-hook` flag |
 | `main.go` | `-agy-hook` 分发 |
 | `internal/agy/*_test.go`（新） | 映射、增量、状态 |
-| `internal/agy_ingest_test.go`（新） | server handler 幂等、session 归组 |
+| `internal/ingest_test.go`（新） | server handler 幂等、session 归组 |
 | `devlogs/` 或 docs | 接入说明 + hooks.json 示例 |
 
 ## 7. 测试
@@ -200,7 +200,7 @@ server 端（internal 包）：
 4. hook：短超时 POST+spool（推荐）还是纯异步 daemon？
 5. 工具输出：预览（推荐）还是读全量？
 
-> 端点位置已定：主 listen + `/__ingest/agy` + 网关鉴权。
+> 端点位置已定：主 listen + `/__ingest` + 网关鉴权。
 
 ## 附：hooks.json 示例
 

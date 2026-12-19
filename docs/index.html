@@ -658,6 +658,11 @@
         grid-row: 3;
       }
 
+      .flow-node.is-hooks {
+        grid-column: 1;
+        grid-row: 3;
+      }
+
       .flow-node h3 {
         margin: 0;
         font-size: var(--text-body);
@@ -703,6 +708,11 @@
       .flow-edge.is-down {
         grid-column: 3;
         grid-row: 2;
+      }
+
+      .flow-edge.is-hook {
+        grid-column: 2;
+        grid-row: 3;
       }
 
       /* Embedded Dashboard — Real Screenshots with Segmented Control */
@@ -904,9 +914,11 @@
         .flow-node.is-gateway,
         .flow-node.is-provider,
         .flow-node.is-storage,
+        .flow-node.is-hooks,
         .flow-edge.is-left,
         .flow-edge.is-right,
-        .flow-edge.is-down {
+        .flow-edge.is-down,
+        .flow-edge.is-hook {
           grid-column: 1;
           grid-row: auto;
         }
@@ -1071,7 +1083,7 @@
             <div class="arch-copy">
               <h2 class="section-title" data-i18n="arch.title">How it works</h2>
               <p data-i18n="arch.body">
-                Clients speak the OpenAI or Anthropic API they already know. menshen handles provider credentials, model overrides, weighted routing, retries, logging, and response reuse while keeping the control plane on your machine.
+                Clients speak the OpenAI or Anthropic API they already know. menshen handles provider credentials, model overrides, weighted routing, retries, logging, and response reuse — and captures hook-based agents like Antigravity and GitHub Copilot CLI via <code>POST /__ingest</code> — all on your machine.
               </p>
             </div>
 
@@ -1099,6 +1111,14 @@
               <div class="flow-edge is-down" aria-hidden="true">
                 <span data-i18n="flow.audit">audit + cache</span>
                 <span class="flow-edge-arrow">↓</span>
+              </div>
+              <div class="flow-node is-hooks">
+                <h3 data-i18n="flow.hooks.title">Hook agents</h3>
+                <p data-i18n="flow.hooks.body">Antigravity · Copilot CLI</p>
+              </div>
+              <div class="flow-edge is-hook" aria-hidden="true">
+                <span>/__ingest</span>
+                <span class="flow-edge-arrow">→</span>
               </div>
               <div class="flow-node is-storage">
                 <h3 data-i18n="flow.storage.title">Local SQLite</h3>
@@ -1270,10 +1290,12 @@
             "features.sessions.title": "Session sync across agents",
             "features.sessions.body": "Full conversations rebuilt from Claude Code, Cursor, or any SDK traffic. Export as Markdown or JSON and continue in a different agent.",
             "arch.title": "How it works",
-            "arch.body": "Clients speak the OpenAI or Anthropic API they already know. menshen handles provider credentials, model overrides, weighted routing, retries, logging, and response reuse while keeping the control plane on your machine.",
+            "arch.body": "Clients speak the OpenAI or Anthropic API they already know. menshen handles provider credentials, model overrides, weighted routing, retries, logging, and response reuse — and captures hook-based agents like Antigravity and GitHub Copilot CLI via POST /__ingest — all on your machine.",
             "flow.aria": "Request flow diagram",
             "flow.client.title": "Your clients",
             "flow.client.body": "SDKs · curl · CLI agents",
+            "flow.hooks.title": "Hook agents",
+            "flow.hooks.body": "Antigravity · Copilot CLI",
             "flow.gateway.body": "Auth injection · weighted routing · failover · cache · model override",
             "flow.forward": "forward",
             "flow.provider.title": "Providers",
@@ -1344,10 +1366,12 @@
             "features.sessions.title": "多 Agent 会话同步",
             "features.sessions.body": "从 Claude Code、Cursor 或任何 SDK 的流量中重建完整对话。导出为 Markdown 或 JSON，换一个 Agent 接着聊。",
             "arch.title": "工作原理",
-            "arch.body": "客户端继续使用熟悉的 OpenAI 或 Anthropic API。menshen 负责 provider 凭证、模型改写、权重路由、重试、日志和响应复用，而控制面始终留在你的机器上。",
+            "arch.body": "客户端继续使用熟悉的 OpenAI 或 Anthropic API。menshen 负责 provider 凭证、模型改写、权重路由、重试、日志和响应复用；对于无法改 base URL 的 Antigravity、GitHub Copilot CLI，则通过原生 hook 上报至 POST /__ingest——控制面始终留在你的机器上。",
             "flow.aria": "请求流程图",
             "flow.client.title": "你的客户端",
             "flow.client.body": "SDK · curl · CLI Agent",
+            "flow.hooks.title": "Hook 捕获 Agent",
+            "flow.hooks.body": "Antigravity · Copilot CLI",
             "flow.gateway.body": "鉴权注入 · 权重路由 · 容灾 · 缓存 · 模型改写",
             "flow.forward": "转发",
             "flow.provider.title": "上游 Provider",

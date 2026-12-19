@@ -18,8 +18,10 @@
 │   ├── cache.go                # Cache eligibility & completeness guards
 │   ├── sessions.go             # 4-tier prefix hash chain session indexer & timeline builder
 │   ├── storage.go              # SQLite WAL persistence, async write worker & retention cleanup
-│   ├── agy_ingest.go           # /__ingest/agy handler for captured Antigravity exchanges
-│   ├── agy/                    # Antigravity hook client (transcript mapping, cursor, spool)
+│   ├── ingest.go               # /__ingest handler for captured agent exchanges (idempotent, explicit session)
+│   ├── hookutil/               # Shared hook client helpers (payload, cursor/spool, HTTP ingest)
+│   ├── agy/                    # Antigravity hook client (transcript mapping)
+│   ├── copilot/                # GitHub Copilot CLI hook client (events.jsonl mapping)
 │   └── web/                    # Embedded offline Web UI (Overview, Sessions, Logs, Route Tester, Config)
 └── docs/
     ├── configs/

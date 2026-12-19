@@ -52,7 +52,7 @@ func agyPayload(id, session string) agy.Payload {
 
 func postAgy(g *Gateway, p agy.Payload, token string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(p)
-	req := httptest.NewRequest(http.MethodPost, "/__ingest/agy", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/__ingest", bytes.NewReader(body))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -161,7 +161,7 @@ func TestAgyIngestValidation(t *testing.T) {
 		t.Fatalf("bad created_at status = %d, want 400", rec.Code)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/__ingest/agy", nil)
+	req := httptest.NewRequest(http.MethodGet, "/__ingest", nil)
 	rec := httptest.NewRecorder()
 	g.ServeAPIHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {

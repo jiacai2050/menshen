@@ -20,6 +20,7 @@ import (
 
 	menshen "github.com/jiacai2050/menshen/internal"
 	"github.com/jiacai2050/menshen/internal/agy"
+	"github.com/jiacai2050/menshen/internal/copilot"
 )
 
 //go:embed docs/configs/example.toml
@@ -59,7 +60,12 @@ func main() {
 	}
 
 	if cli.AgyHook {
-		runAgyHook(cli.ConfigPath)
+		runHook("agy-hook", cli.ConfigPath, agy.RunAgyHook)
+		return
+	}
+
+	if cli.CopilotHook {
+		runHook("copilot-hook", cli.ConfigPath, copilot.RunCopilotHook)
 		return
 	}
 
@@ -68,18 +74,18 @@ func main() {
 	}
 }
 
-// runAgyHook runs the Antigravity hook client. Fail-open: errors go to stderr
-// and it still prints {} so the agent is never blocked.
-func runAgyHook(configPath string) {
+// runHook runs a local agent capture hook client. Fail-open: errors go to
+// stderr and it still prints {} so the agent is never blocked.
+func runHook(name, configPath string, fn func(endpoint, token string)) {
 	cfg, err := menshen.LoadConfig(configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "agy-hook: load config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%s: load config: %v\n", name, err)
 		fmt.Fprintln(os.Stdout, "{}")
 		return
 	}
 	host, port, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "agy-hook: parse listen %q: %v\n", cfg.Listen, err)
+		fmt.Fprintf(os.Stderr, "%s: parse listen %q: %v\n", name, cfg.Listen, err)
 		fmt.Fprintln(os.Stdout, "{}")
 		return
 	}
@@ -89,7 +95,7 @@ func runAgyHook(configPath string) {
 	case "::":
 		host = "::1"
 	}
-	agy.RunAgyHook("http://"+net.JoinHostPort(host, port), cfg.Auth.Token)
+	fn("http://"+net.JoinHostPort(host, port), cfg.Auth.Token)
 }
 
 func run(configPath string) error {
