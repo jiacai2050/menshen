@@ -39,9 +39,9 @@ func PostPayload(client *http.Client, endpoint, token string, p Payload) (int, e
 	return resp.StatusCode, nil
 }
 
-// isPermanentStatus reports client errors that will not succeed on retry.
+// IsPermanentStatus reports client errors that will not succeed on retry.
 // 401/403 are kept so fixing a misconfigured or rotated token can backfill.
-func isPermanentStatus(status int) bool {
+func IsPermanentStatus(status int) bool {
 	switch status {
 	case http.StatusBadRequest,
 		http.StatusNotFound,
@@ -83,7 +83,7 @@ func RetrySpool(client *http.Client, baseDir, endpoint, token string) {
 			_ = os.Remove(path)
 			continue
 		}
-		if isPermanentStatus(status) {
+		if IsPermanentStatus(status) {
 			_ = os.Remove(path)
 			continue
 		}

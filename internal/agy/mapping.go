@@ -73,6 +73,27 @@ func extractUserRequest(content string) string {
 	return strings.TrimSpace(content)
 }
 
+// extractSystemMessage pulls the body inside the final
+// <SYSTEM_MESSAGE>…</SYSTEM_MESSAGE> block (the preamble repeats the literal
+// open tag) and strips the "[Message] ... content=" transport header if present.
+func extractSystemMessage(content string) string {
+	const open, close = "<SYSTEM_MESSAGE>", "</SYSTEM_MESSAGE>"
+	body := content
+	if i := strings.LastIndex(content, open); i >= 0 {
+		rest := content[i+len(open):]
+		if j := strings.Index(rest, close); j >= 0 {
+			body = rest[:j]
+		}
+	}
+	body = strings.TrimSpace(body)
+	if strings.HasPrefix(body, "[Message] ") {
+		if _, after, ok := strings.Cut(body, "content="); ok {
+			body = strings.TrimSpace(after)
+		}
+	}
+	return body
+}
+
 func toolCallMaps(s Step) []map[string]any {
 	tcs := make([]map[string]any, 0, len(s.ToolCalls))
 	for k, tc := range s.ToolCalls {
@@ -101,12 +122,18 @@ func buildRequestMessages(steps []Step) []map[string]any {
 	for _, s := range steps {
 		switch s.Type {
 		case "USER_INPUT":
+			pendingToolIDs = pendingToolIDs[:0]
 			msgs = append(msgs, map[string]any{"role": "user", "content": extractUserRequest(s.Content)})
+		case "SYSTEM_MESSAGE":
+			pendingToolIDs = pendingToolIDs[:0]
+			if text := extractSystemMessage(s.Content); text != "" {
+				msgs = append(msgs, map[string]any{"role": "user", "content": text})
+			}
 		case "PLANNER_RESPONSE":
+			pendingToolIDs = pendingToolIDs[:0]
 			m := map[string]any{"role": "assistant", "content": s.Content}
 			if len(s.ToolCalls) > 0 {
 				m["tool_calls"] = toolCallMaps(s)
-				pendingToolIDs = pendingToolIDs[:0]
 				for k := range s.ToolCalls {
 					pendingToolIDs = append(pendingToolIDs, fmt.Sprintf("call_%d_%d", s.StepIndex, k))
 				}

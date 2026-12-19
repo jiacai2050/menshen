@@ -1242,6 +1242,22 @@ func TestStorageUsageSummarySavedTokens(t *testing.T) {
 	}
 }
 
+func TestStorageUsageSummaryEmptyWindow(t *testing.T) {
+	storage, err := OpenStorage(StorageConfig{Path: filepath.Join(t.TempDir(), "empty.db")})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	defer storage.Close()
+
+	s, err := storage.UsageSummary(7)
+	if err != nil {
+		t.Fatalf("UsageSummary() on empty DB error = %v", err)
+	}
+	if s.TotalRequests != 0 || s.CacheHits != 0 || s.TotalTokens != 0 || s.PromptTokens != 0 || s.CompletionTokens != 0 || s.CachedTokens != 0 || s.SavedTokens != 0 {
+		t.Fatalf("UsageSummary() on empty DB = %+v, want all zeros", s)
+	}
+}
+
 func TestStorageBreakdownHealthAndSavedTokens(t *testing.T) {
 	storage, err := OpenStorage(StorageConfig{Path: filepath.Join(t.TempDir(), "breakdown.db")})
 	if err != nil {

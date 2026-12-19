@@ -23,15 +23,17 @@
 │   ├── agy/                    # Antigravity hook client (transcript mapping)
 │   ├── copilot/                # GitHub Copilot CLI hook client (events.jsonl mapping)
 │   └── web/                    # Embedded offline Web UI (Overview, Sessions, Logs, Route Tester, Config)
+├── book.toml                   # mdBook documentation config
 └── docs/
     ├── configs/
     │   ├── example.toml        # Embedded default config template (-gen-config)
     │   ├── menshen.service     # Linux systemd service unit
     │   └── net.liujiacai.menshen.plist
-    ├── index.html              # Project landing page
+    ├── landing.html            # Project landing page
     ├── install.sh              # Release installer script
-    ├── book.toml               # mdBook documentation config
-    └── src/                    # mdBook documentation chapters
+    ├── SUMMARY.md              # mdBook table of contents
+    ├── *.md                    # mdBook documentation chapters
+    └── internals/              # Architecture & design docs
 ```
 
 ## 2. Common `Makefile` commands

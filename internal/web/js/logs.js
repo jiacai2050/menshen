@@ -549,10 +549,9 @@ function logsPage() {
             const path = (log.path || '/chat/completions').startsWith('/')
                 ? (log.path || '/chat/completions')
                 : '/' + log.path;
-            const url = '${MENSHEN_BASE_URL:-http://127.0.0.1:8080}' + path;
             const body = log.request_body;
             return [
-                `curl -X POST "${url}"`,
+                `curl -X POST "\${MENSHEN_BASE_URL:-http://127.0.0.1:8080}"${quote(path)}`,
                 `  -H 'Content-Type: application/json'`,
                 `  -H "Authorization: Bearer \${MENSHEN_TOKEN:-}"`,
                 `  --data-raw ${quote(body)}`

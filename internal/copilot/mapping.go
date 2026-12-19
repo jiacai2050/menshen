@@ -5,6 +5,7 @@ package copilot
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/jiacai2050/menshen/internal/hookutil"
 )
@@ -252,7 +253,17 @@ func BuildPayloads(sessionID string, events []Event, lastEventID string) []Paylo
 		if json.Unmarshal(e.Data, &rec) != nil || rec.Usage.Model == "" {
 			continue
 		}
-		payloads = append(payloads, buildOnePayload(sessionID, events[:i], e, rec.Usage, assistants[rec.Usage.Accounting.UsageID]))
+		if _, err := time.Parse(time.RFC3339, e.Timestamp); err != nil {
+			continue
+		}
+		assistant := assistants[rec.Usage.Accounting.UsageID]
+		// Copilot can flush session.usage_record slightly before its matching
+		// assistant.message. Stop here so we do not emit an empty reply or
+		// advance the cursor past it before the reply arrives.
+		if rec.Usage.Accounting.UsageID != "" && assistant == nil {
+			break
+		}
+		payloads = append(payloads, buildOnePayload(sessionID, events[:i], e, rec.Usage, assistant))
 	}
 	return payloads
 }

@@ -117,3 +117,16 @@ func TestToolCallMapsEmptyArgs(t *testing.T) {
 		t.Fatalf("arguments = %v, want {} for empty args", fn["arguments"])
 	}
 }
+
+func TestBuildRequestMessagesSystemMessage(t *testing.T) {
+	raw := "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T15:27:41Z sender=parent priority=MESSAGE_PRIORITY_HIGH content=Review the storage layer.\n</SYSTEM_MESSAGE>"
+	msgs := buildRequestMessages([]Step{
+		{StepIndex: 0, Type: "SYSTEM_MESSAGE", Content: raw},
+	})
+	if len(msgs) != 1 {
+		t.Fatalf("len(msgs) = %d, want 1", len(msgs))
+	}
+	if msgs[0]["role"] != "user" || msgs[0]["content"] != "Review the storage layer." {
+		t.Fatalf("msgs[0] = %+v, want role=user content='Review the storage layer.'", msgs[0])
+	}
+}

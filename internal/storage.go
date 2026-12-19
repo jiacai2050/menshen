@@ -9,18 +9,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 type Storage struct {
-	db       *sql.DB
-	queue    chan exchangeTask
-	closed   chan struct{}
-	stopping atomic.Bool
-	wg       sync.WaitGroup
+	db          *sql.DB
+	queue       chan exchangeTask
+	closed      chan struct{}
+	lifecycleMu sync.RWMutex
+	stopping    bool
+	wg          sync.WaitGroup
 }
 
 type exchangeTask struct {
@@ -192,7 +192,9 @@ func (s *Storage) init() error {
 }
 
 func (s *Storage) SaveExchange(request RequestLog, response ResponseLog, usage *UsageLog) error {
-	if s.stopping.Load() {
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	if s.stopping {
 		return fmt.Errorf("storage closed, dropping log for %s", request.ID)
 	}
 	select {
@@ -312,9 +314,14 @@ func insertExchangeRowsTx(tx *sql.Tx, request RequestLog, response ResponseLog, 
 // Antigravity hook) under a caller-supplied session id, bypassing hash-based
 // session matching. Idempotent on request.ID: duplicate is true if already stored.
 func (s *Storage) SaveIngestedExchange(request RequestLog, response ResponseLog, usage *UsageLog, sessionID string) (bool, error) {
-	if s.stopping.Load() {
+	s.lifecycleMu.RLock()
+	if s.stopping {
+		s.lifecycleMu.RUnlock()
 		return false, fmt.Errorf("storage closed, dropping ingest for %s", request.ID)
 	}
+	s.wg.Add(1)
+	s.lifecycleMu.RUnlock()
+	defer s.wg.Done()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("begin sqlite transaction: %w", err)
@@ -556,15 +563,15 @@ func (s *Storage) UsageSummary(days int) (*UsageSummary, error) {
 	err := s.db.QueryRow(`
 		SELECT
 			COUNT(*) AS total_requests,
-			SUM(CASE WHEN rs.from_cache = 1 THEN 1 ELSE 0 END) AS cache_hits,
-			SUM(COALESCE(ul.total_tokens, 0)) AS total_tokens,
-			SUM(COALESCE(ul.prompt_tokens, 0)) AS prompt_tokens,
-			SUM(COALESCE(ul.completion_tokens, 0)) AS completion_tokens,
-			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens,
-			SUM(CASE WHEN rs.from_cache = 1 THEN COALESCE((
+			COALESCE(SUM(CASE WHEN rs.from_cache = 1 THEN 1 ELSE 0 END), 0) AS cache_hits,
+			COALESCE(SUM(COALESCE(ul.total_tokens, 0)), 0) AS total_tokens,
+			COALESCE(SUM(COALESCE(ul.prompt_tokens, 0)), 0) AS prompt_tokens,
+			COALESCE(SUM(COALESCE(ul.completion_tokens, 0)), 0) AS completion_tokens,
+			COALESCE(SUM(COALESCE(ul.cached_tokens, 0)), 0) AS cached_tokens,
+			COALESCE(SUM(CASE WHEN rs.from_cache = 1 THEN COALESCE((
 				SELECT oul.total_tokens FROM usage_logs oul
 				WHERE oul.request_id = rs.cache_hit_request_id
-			), 0) ELSE 0 END) AS saved_tokens
+			), 0) ELSE 0 END), 0) AS saved_tokens
 		FROM request_logs rl
 		JOIN response_logs rs ON rs.request_id = rl.id
 		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
@@ -599,7 +606,7 @@ func (s *Storage) DailyUsage(days int) ([]DailyUsage, error) {
 			COUNT(*) AS request_count,
 			SUM(CASE WHEN rs.from_cache = 1 THEN 1 ELSE 0 END) AS cache_hits
 		FROM request_logs rl
-		LEFT JOIN response_logs rs ON rs.request_id = rl.id
+		JOIN response_logs rs ON rs.request_id = rl.id
 		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
 		WHERE rl.created_at >= (unixepoch('now', ?) * 1000)
 		GROUP BY date
@@ -617,6 +624,9 @@ func (s *Storage) DailyUsage(days int) ([]DailyUsage, error) {
 			return nil, fmt.Errorf("scan daily usage: %w", err)
 		}
 		results = append(results, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate daily usage: %w", err)
 	}
 	return results, nil
 }
@@ -1171,11 +1181,16 @@ func (s *Storage) loadAnchorRequestBodies(placeholders string, args []any, idToI
 }
 
 func (s *Storage) Close() error {
-	if !s.stopping.CompareAndSwap(false, true) {
+	s.lifecycleMu.Lock()
+	if s.stopping {
+		s.lifecycleMu.Unlock()
 		return nil
 	}
+	s.stopping = true
 	close(s.closed)
 	close(s.queue)
+	s.lifecycleMu.Unlock()
+
 	s.wg.Wait()
 	return s.db.Close()
 }

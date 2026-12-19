@@ -164,10 +164,7 @@ func run(configPath string) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := apiServer.Shutdown(shutdownCtx); err != nil {
-		return err
-	}
-	return webServer.Shutdown(shutdownCtx)
+	return errors.Join(apiServer.Shutdown(shutdownCtx), webServer.Shutdown(shutdownCtx))
 }
 
 // sortedProviders returns providers ordered by name so startup logs are stable.

@@ -51,8 +51,21 @@ func RunAgyHook(endpoint, token string) {
 		if s.Type != "PLANNER_RESPONSE" || s.StepIndex <= last {
 			continue
 		}
+		if s.Model == "" {
+			last = s.StepIndex
+			continue
+		}
+		if _, err := time.Parse(time.RFC3339, s.CreatedAt); err != nil {
+			last = s.StepIndex
+			continue
+		}
 		p := BuildPayload(hp.ConversationID, steps, i)
-		if _, err := hookutil.PostPayload(client, endpoint, token, p); err != nil {
+		if status, err := hookutil.PostPayload(client, endpoint, token, p); err != nil {
+			// Skip permanently rejected records instead of stalling the cursor.
+			if hookutil.IsPermanentStatus(status) {
+				last = s.StepIndex
+				continue
+			}
 			_ = spoolPayload(p)
 			return
 		}

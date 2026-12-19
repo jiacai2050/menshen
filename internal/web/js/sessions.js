@@ -370,12 +370,12 @@ function sessionsWorkspace() {
         exportMarkdown() {
             const md = this.buildMarkdown();
             if (!md || !this.selectedSession) return;
-            this.downloadFile(`${this.selectedSession.id}.md`, md, 'text/markdown;charset=utf-8');
+            downloadFile(`${this.selectedSession.id}.md`, md, 'text/markdown;charset=utf-8');
         },
 
         exportJSON() {
             if (!this.selectedSession) return;
-            this.downloadFile(`${this.selectedSession.id}.json`, JSON.stringify(this.selectedSession, null, 2), 'application/json;charset=utf-8');
+            downloadFile(`${this.selectedSession.id}.json`, JSON.stringify(this.selectedSession, null, 2), 'application/json;charset=utf-8');
         },
 
         roleLabel(role) {

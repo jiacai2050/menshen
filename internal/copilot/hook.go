@@ -104,7 +104,12 @@ func RunCopilotHook(endpoint, token string) {
 	}()
 
 	for _, p := range BuildPayloads(sessionID, events, start) {
-		if _, err := hookutil.PostPayload(client, endpoint, token, p); err != nil {
+		if status, err := hookutil.PostPayload(client, endpoint, token, p); err != nil {
+			// Skip permanently rejected records instead of stalling the cursor.
+			if hookutil.IsPermanentStatus(status) {
+				last = strings.TrimPrefix(p.ID, "copilot-")
+				continue
+			}
 			_ = hookutil.SpoolPayload(captureDir(), p)
 			return
 		}

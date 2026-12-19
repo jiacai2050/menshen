@@ -68,8 +68,10 @@ func TestRunCopilotHookIncrementalAndSnakeCase(t *testing.T) {
 
 	eventsPath := filepath.Join(t.TempDir(), "events.jsonl")
 	line1 := `{"id":"ur-1","type":"session.usage_record","timestamp":"2026-12-19T10:00:01Z","data":{"usage":{"accounting":{"usageId":"u1"},"model":"gpt-5.6-luna","duration":500,"inputTokens":100,"outputTokens":10,"cacheReadTokens":0,"finishReason":"stop"}}}` + "\n"
+	msg1 := `{"id":"am-1","type":"assistant.message","timestamp":"2026-12-19T10:00:01.005Z","data":{"apiCallId":"u1","content":"hello"}}` + "\n"
 	line2 := `{"id":"ur-2","type":"session.usage_record","timestamp":"2026-12-19T10:00:02Z","data":{"usage":{"accounting":{"usageId":"u2"},"model":"gpt-5.6-luna","duration":600,"inputTokens":120,"outputTokens":20,"cacheReadTokens":80,"finishReason":"stop"}}}` + "\n"
-	if err := os.WriteFile(eventsPath, []byte(line1), 0o644); err != nil {
+	msg2 := `{"id":"am-2","type":"assistant.message","timestamp":"2026-12-19T10:00:02.005Z","data":{"apiCallId":"u2","content":"world"}}` + "\n"
+	if err := os.WriteFile(eventsPath, []byte(line1+msg1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,14 +82,23 @@ func TestRunCopilotHookIncrementalAndSnakeCase(t *testing.T) {
 		t.Fatalf("after run 1 received = %+v, want [copilot-ur-1]", received)
 	}
 
-	// Second run: append line2 and use VS Code snake_case stdin.
-	if err := os.WriteFile(eventsPath, []byte(line1+line2), 0o644); err != nil {
+	// Second run: append ur-2 WITHOUT its assistant.message yet -> must defer.
+	if err := os.WriteFile(eventsPath, []byte(line1+msg1+line2), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stdin2, _ := json.Marshal(map[string]string{"session_id": "sess-1", "transcript_path": eventsPath})
 	runHookWithStdin(t, string(stdin2), srv.URL, "secret")
+	if len(received) != 1 {
+		t.Fatalf("after run 2 (missing assistant.message) received %d payloads, want 1", len(received))
+	}
+
+	// Third run: assistant.message arrives -> ur-2 is now emitted with VS Code snake_case stdin.
+	if err := os.WriteFile(eventsPath, []byte(line1+msg1+line2+msg2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runHookWithStdin(t, string(stdin2), srv.URL, "secret")
 	if len(received) != 2 || received[1].ID != "copilot-ur-2" {
-		t.Fatalf("after run 2 received = %+v, want [copilot-ur-1, copilot-ur-2]", received)
+		t.Fatalf("after run 3 received = %+v, want [copilot-ur-1, copilot-ur-2]", received)
 	}
 }
 
