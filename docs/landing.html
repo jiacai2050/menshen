@@ -607,8 +607,8 @@
       /* Architecture Flow Diagram */
       .arch-layout {
         display: grid;
-        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-        gap: clamp(2rem, 5vw, 4rem);
+        grid-template-columns: minmax(0, 0.65fr) minmax(0, 1.35fr);
+        gap: clamp(1.5rem, 3.5vw, 2.75rem);
         align-items: center;
       }
 
@@ -620,17 +620,17 @@
 
       .flow-board {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.15fr) auto minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1.15fr) auto minmax(0, 1fr) auto minmax(0, 1.05fr);
         grid-template-rows: auto auto auto;
         align-items: center;
-        gap: 0.75rem 0.65rem;
-        padding: clamp(1.25rem, 2.5vw, 1.75rem);
+        gap: 0.75rem 0.55rem;
+        padding: clamp(1rem, 2vw, 1.5rem);
         border: 1px solid var(--border);
         background-color: var(--bg-surface);
       }
 
       .flow-node {
-        padding: 1rem;
+        padding: 0.9rem 0.95rem;
         border: 1px solid var(--border);
         background-color: var(--bg-page);
         min-width: 0;
@@ -1098,7 +1098,7 @@
               </div>
               <div class="flow-node is-gateway">
                 <h3>menshen</h3>
-                <p data-i18n="flow.gateway.body">Auth injection · weighted routing · failover · cache · model override</p>
+                <p data-i18n="flow.gateway.body">Auth · routing · cache</p>
               </div>
               <div class="flow-edge is-right" aria-hidden="true">
                 <span data-i18n="flow.forward">forward</span>
@@ -1106,7 +1106,7 @@
               </div>
               <div class="flow-node is-provider">
                 <h3 data-i18n="flow.provider.title">Providers</h3>
-                <p data-i18n="flow.provider.body">OpenAI · Claude · DeepSeek · compatible APIs</p>
+                <p data-i18n="flow.provider.body">OpenAI · Claude · DeepSeek</p>
               </div>
               <div class="flow-edge is-down" aria-hidden="true">
                 <span data-i18n="flow.audit">audit + cache</span>
@@ -1122,7 +1122,7 @@
               </div>
               <div class="flow-node is-storage">
                 <h3 data-i18n="flow.storage.title">Local SQLite</h3>
-                <p data-i18n="flow.storage.body">Request logs · token usage · cached responses</p>
+                <p data-i18n="flow.storage.body">Logs · sessions · cache</p>
               </div>
             </div>
           </div>
@@ -1296,13 +1296,13 @@
             "flow.client.body": "SDKs · curl · CLI agents",
             "flow.hooks.title": "Hook agents",
             "flow.hooks.body": "Antigravity · Copilot CLI",
-            "flow.gateway.body": "Auth injection · weighted routing · failover · cache · model override",
+            "flow.gateway.body": "Auth · routing · cache",
             "flow.forward": "forward",
             "flow.provider.title": "Providers",
-            "flow.provider.body": "OpenAI · Claude · DeepSeek · compatible APIs",
+            "flow.provider.body": "OpenAI · Claude · DeepSeek",
             "flow.audit": "audit + cache",
             "flow.storage.title": "Local SQLite",
-            "flow.storage.body": "Request logs · token usage · cached responses",
+            "flow.storage.body": "Logs · sessions · cache",
             "dash.title": "Know Every Request. Keep Every Secret.",
             "dash.note": "The embedded dashboard turns local SQLite logs into clear views of traffic, models, cache hit rates, and token usage. No account, no telemetry, no CDN calls.",
             "dash.meta": "Usage trends · Audit logs · Agent sessions · Route tester · Offline-ready",
@@ -1372,13 +1372,13 @@
             "flow.client.body": "SDK · curl · CLI Agent",
             "flow.hooks.title": "Hook 捕获 Agent",
             "flow.hooks.body": "Antigravity · Copilot CLI",
-            "flow.gateway.body": "鉴权注入 · 权重路由 · 容灾 · 缓存 · 模型改写",
+            "flow.gateway.body": "鉴权 · 路由 · 缓存",
             "flow.forward": "转发",
             "flow.provider.title": "上游 Provider",
             "flow.provider.body": "OpenAI · Claude · DeepSeek · 兼容 API",
             "flow.audit": "审计 + 缓存",
             "flow.storage.title": "本地 SQLite",
-            "flow.storage.body": "请求日志 · token 用量 · 缓存响应",
+            "flow.storage.body": "日志 · 会话 · 缓存",
             "dash.title": "看清每个请求，守住每个秘密。",
             "dash.note": "内嵌仪表盘把本地 SQLite 日志变成流量、模型、缓存命中率和 token 用量的清晰视图。无需账号，无遥测，无 CDN 请求。",
             "dash.meta": "用量趋势 · 审计日志 · Agent 会话 · 路由测试器 · 离线可用",
