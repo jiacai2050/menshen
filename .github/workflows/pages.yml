@@ -37,9 +37,11 @@ jobs:
       - name: Build landing page and mdBook docs
         run: |
           mkdir -p _site
-          cp docs/index.html docs/install.sh _site/
+          cp docs/landing.html _site/index.html
+          cp docs/install.sh _site/
           cp -r docs/screenshot _site/
           mdbook build -d "$(pwd)/_site/docs"
+          rm -rf _site/docs/configs
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
