@@ -22,12 +22,21 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          awk -v tag="${{ github.ref_name }}" '
+            $0 ~ "^## " tag "([[:space:]]|\\(|$)" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > "${{ runner.temp }}/release-notes.md"
+          test -s "${{ runner.temp }}/release-notes.md" || { echo "No changelog section found for ${{ github.ref_name }}"; exit 1; }
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean
+          args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

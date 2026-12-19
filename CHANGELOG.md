@@ -1,10 +1,27 @@
 # Changelog
 
-## Unreleased
+## v1.7.0 (2026-12-19)
+
+### Added
+
+- **Agent Hook Capture (`POST /__ingest`)**: Capture calls from agents that can't use a custom base URL, grouped into the same dashboard and sessions view:
+  - **Antigravity** (`menshen -agy-hook`)
+  - **GitHub Copilot CLI** (`menshen -copilot-hook`) with real latency (`duration_ms`)
+- **Dashboard health, latency & cache savings**:
+  - Overview shows `Tokens saved`, `Cache hits` with hit rate, and fresh vs cached prompt tokens.
+  - Provider and model tables add `Saved`, error rate (`429`/`499` breakdown on hover), and `p50`/`p95` latency.
+  - **Logs**: **Copy cURL** button in log detail (uses `MENSHEN_BASE_URL` / `MENSHEN_TOKEN` placeholders).
+  - **Sessions**: collapsible turns, **Errors** and **Provider** filters, and a **Latest ↓** jump button.
+- **Allowlisted endpoint routing** and bilingual README / landing page (`README.zh-CN.md`).
 
 ### Fixed
 
-- Documentation: corrected provider `base_url` examples and client paths. The gateway is the client's base URL: OpenAI clients call `/chat/completions` (upstream base includes `/v1`), Anthropic clients call `/v1/messages` (upstream base omits `/v1`). Dual-protocol upstreams such as OpenRouter are now documented as one provider entry per protocol.
+- Complete SSE streams closed by the client after `[DONE]` are now recorded as `200` instead of `499`.
+- Cache replays no longer duplicate session turns.
+- Fixed `Chart is not defined` on Overview, broken Markdown/JSON export in Sessions, empty-window errors on Overview, and 4-column layout regression on Config page.
+- Fixed `/docs/` showing the landing page instead of the mdBook documentation.
+- Fixed subagent session titles showing `/antigravity/transcript` in Antigravity capture.
+- Corrected provider `base_url` examples and client paths in docs.
 
 ## v1.6.0 (2026-12-12)
 
