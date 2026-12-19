@@ -41,16 +41,23 @@
                 <div class="kpi-value" x-text="formatNumber(summary.total_requests)"></div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">Cache hit rate</div>
-                <div class="kpi-value" x-text="hitRate()"></div>
+                <div class="kpi-label">Cache hits</div>
+                <div class="kpi-value" x-text="formatNumber(summary.cache_hits)"></div>
+                <div class="kpi-sub">no upstream call</div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">Total tokens</div>
-                <div class="kpi-value" x-text="formatNumber(summary.total_tokens)"></div>
+                <div class="kpi-label">Prompt tokens</div>
+                <div class="kpi-value" x-text="formatNumber(summary.prompt_tokens)"></div>
+                <div class="kpi-sub"><div x-text="formatNumber(Math.max(0, (summary.prompt_tokens || 0) - (summary.cached_tokens || 0))) + ' fresh'"></div><div x-text="formatNumber(summary.cached_tokens || 0) + ' cached'"></div></div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">Cached tokens</div>
-                <div class="kpi-value" x-text="formatNumber(summary.cached_tokens)"></div>
+                <div class="kpi-label">Completion tokens</div>
+                <div class="kpi-value" x-text="formatNumber(summary.completion_tokens)"></div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Tokens saved</div>
+                <div class="kpi-value" x-text="formatNumber(summary.saved_tokens)"></div>
+                <div class="kpi-sub">via menshen cache</div>
             </div>
         </section>
 
@@ -70,6 +77,14 @@
                 </div>
                 <div class="chart-body">
                     <canvas id="usageChart"></canvas>
+                </div>
+            </div>
+            <div class="panel panel-wide">
+                <div class="panel-head">
+                    <h2 class="panel-title">Cache Savings<span class="panel-hint" tabindex="0" aria-label="What is Cache Savings?" data-tip="Response cache hits replay the original response at zero upstream token cost. Bars = tokens saved per day (sum of total_tokens of the reused original requests); line = cache-hit request count per day.">ⓘ</span></h2>
+                </div>
+                <div class="chart-body">
+                    <canvas id="cacheSavingsChart"></canvas>
                 </div>
             </div>
         </section>

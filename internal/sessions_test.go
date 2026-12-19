@@ -407,6 +407,91 @@ func TestSessions_ResponsesAPIPreviousResponseIDAndBackfill(t *testing.T) {
 	}
 }
 
+func TestSessions_CacheHitNotIndexed(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	ts := time.Now()
+	reqBody := makeOpenAIReqBody(t, []map[string]any{{"role": "user", "content": "hello"}})
+	respBody := makeOpenAIRespBody(t, "hi there", "", nil)
+
+	saveTestTurn(t, st, "req-orig", ts, "openai", "gpt-4o", "/chat/completions", 200, reqBody, respBody, 100)
+
+	// Cache replay: identical bodies, FromCache=true, no usage.
+	if err := st.saveExchangeSync(
+		RequestLog{ID: "req-hit", CreatedAt: ts.Add(time.Minute), Path: "/chat/completions", Model: "gpt-4o", Provider: "openai", RequestBody: reqBody},
+		ResponseLog{RequestID: "req-hit", StatusCode: 200, DurationMS: 5, ResponseBody: respBody, FromCache: true, CacheHitRequestID: "req-orig"},
+		nil,
+	); err != nil {
+		t.Fatalf("saveExchangeSync(cache hit): %v", err)
+	}
+
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := st.db.QueryRow(query, args...).Scan(&n); err != nil {
+			t.Fatalf("query %q: %v", query, err)
+		}
+		return n
+	}
+	if n := count(`SELECT COUNT(*) FROM session_turns WHERE request_id = 'req-hit'`); n != 0 {
+		t.Fatalf("cache hit indexed %d session turns, want 0", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM session_turns WHERE request_id = 'req-orig'`); n != 1 {
+		t.Fatalf("original request indexed %d session turns, want 1", n)
+	}
+	if n := count(`SELECT COUNT(*) FROM session_turns WHERE session_id = (SELECT session_id FROM session_turns WHERE request_id = 'req-orig')`); n != 1 {
+		t.Fatalf("session has %d turns, want 1 (cache replay must not duplicate the turn)", n)
+	}
+}
+
+func TestBackfillSessionTurnsSkipsCacheHits(t *testing.T) {
+	st, _ := openTestSessionStorage(t)
+	now := time.Now().UnixMilli()
+	reqBody := makeOpenAIReqBody(t, []map[string]any{{"role": "user", "content": "hello"}})
+	respBody := makeOpenAIRespBody(t, "hi", "", nil)
+
+	// Insert legacy rows directly (no session_turns) to exercise the backfill.
+	insert := func(id string, fromCache int) {
+		t.Helper()
+		if _, err := st.db.Exec(`INSERT INTO request_logs (id, model, provider, path, cache_key, created_at) VALUES (?,?,?,?,?,?)`,
+			id, "gpt-4o", "openai", "/chat/completions", "key-"+id, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO response_logs (request_id, status_code, duration_ms, from_cache, cache_hit_request_id) VALUES (?,?,?,?,?)`,
+			id, 200, 10, fromCache, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO request_bodies (request_id, content) VALUES (?,?)`, id, reqBody); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.db.Exec(`INSERT INTO response_bodies (request_id, content) VALUES (?,?)`, id, respBody); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("req-normal", 0)
+	insert("req-cache", 1)
+
+	n, err := st.backfillSessionTurnsBatch(200)
+	if err != nil {
+		t.Fatalf("backfillSessionTurnsBatch: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("backfill indexed %d rows, want 1 (cache hit skipped)", n)
+	}
+	var cnt int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM session_turns WHERE request_id = 'req-cache'`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 0 {
+		t.Fatalf("cache hit got %d session turns, want 0", cnt)
+	}
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM session_turns WHERE request_id = 'req-normal'`).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 1 {
+		t.Fatalf("normal request got %d session turns, want 1", cnt)
+	}
+}
+
 func TestSessionsWebEndpoints(t *testing.T) {
 	st, _ := openTestSessionStorage(t)
 	now := time.Now()

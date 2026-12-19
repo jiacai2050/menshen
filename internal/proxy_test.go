@@ -694,6 +694,8 @@ func TestOpenAIEmbeddingsModelRoutingAndValidation(t *testing.T) {
 	}
 }
 
+// Mid-stream abort: the client cancels before any [DONE] arrives, so the
+// response is genuinely truncated and must be logged as 499.
 func TestProxyStreamClientCanceledLogs499(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -736,12 +738,78 @@ func TestProxyStreamClientCanceledLogs499(t *testing.T) {
 		cancel:         cancel,
 	}
 
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(os.Stderr)
+
 	gateway.ServeAPIHTTP(cancelAfterFirst, req)
 
 	// Wait for worker goroutine to process exchange
 	logs := waitForRequestLogs(t, storage, 1)
 	if logs[0].StatusCode != 499 {
 		t.Fatalf("status code in storage = %d, want 499 (Client Closed Request)", logs[0].StatusCode)
+	}
+	if !strings.Contains(logBuf.String(), "client canceled stream") {
+		t.Fatalf("truncated stream should log 'client canceled stream'; got:\n%s", logBuf.String())
+	}
+}
+
+func TestProxyStreamClientClosedAfterCompleteLogs200(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n")
+		flusher.Flush()
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+		flusher.Flush()
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		flusher.Flush()
+		// Linger after [DONE] like a real upstream, so the client close wins the
+		// race against the upstream EOF.
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	storage, err := OpenStorage(StorageConfig{Path: dbPath})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	defer storage.Close()
+
+	cfg := Config{
+		Providers: map[string]ProviderConfig{
+			"upstream": {Name: "upstream", BaseURL: server.URL},
+		},
+		Storage: StorageConfig{Path: dbPath},
+	}
+	gateway, err := NewGateway(cfg, storage)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	reqBody := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(reqBody)).WithContext(ctx)
+
+	rw := &cancelAfterDoneResponseWriter{
+		ResponseWriter: httptest.NewRecorder(),
+		cancel:         cancel,
+	}
+
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(os.Stderr)
+
+	gateway.ServeAPIHTTP(rw, req)
+
+	logs := waitForRequestLogs(t, storage, 1)
+	if logs[0].StatusCode != http.StatusOK {
+		t.Fatalf("status code in storage = %d, want 200 (complete stream delivered before client closed)", logs[0].StatusCode)
+	}
+	if strings.Contains(logBuf.String(), "client canceled stream") {
+		t.Fatalf("complete stream client close must not log 'client canceled stream'; got:\n%s", logBuf.String())
 	}
 }
 
@@ -761,6 +829,32 @@ func (c *cancelingResponseWriter) Write(b []byte) (int, error) {
 }
 
 func (c *cancelingResponseWriter) Flush() {
+	if flusher, ok := c.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// cancelAfterDoneResponseWriter cancels the client context once the full SSE
+// stream (including [DONE]) has been written, simulating an agent that hangs up
+// right after receiving a complete response.
+type cancelAfterDoneResponseWriter struct {
+	http.ResponseWriter
+	cancel context.CancelFunc
+	buf    bytes.Buffer
+	done   bool
+}
+
+func (c *cancelAfterDoneResponseWriter) Write(b []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(b)
+	c.buf.Write(b)
+	if !c.done && bytes.Contains(c.buf.Bytes(), []byte("[DONE]")) {
+		c.done = true
+		c.cancel()
+	}
+	return n, err
+}
+
+func (c *cancelAfterDoneResponseWriter) Flush() {
 	if flusher, ok := c.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
 	}
@@ -1044,6 +1138,107 @@ func TestStorageDailyUsage(t *testing.T) {
 	}
 	if d.CompletionTokens != 20 {
 		t.Errorf("d.CompletionTokens = %d, want 20", d.CompletionTokens)
+	}
+}
+
+func TestStorageDailyUsageSavedTokens(t *testing.T) {
+	storage, err := OpenStorage(StorageConfig{Path: filepath.Join(t.TempDir(), "saved.db")})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	defer storage.Close()
+
+	now := time.Now()
+	// Original upstream request: prompt 80 (40 upstream-cached) + completion 20 = 100.
+	p80, c20, t100, ca40 := int64(80), int64(20), int64(100), int64(40)
+	if err := storage.saveExchangeSync(
+		RequestLog{ID: "req-orig", CreatedAt: now, Model: "gpt-4o", Path: "/chat/completions"},
+		ResponseLog{RequestID: "req-orig", StatusCode: 200},
+		&UsageLog{RequestID: "req-orig", PromptTokens: &p80, CompletionTokens: &c20, TotalTokens: &t100, CachedTokens: &ca40},
+	); err != nil {
+		t.Fatalf("saveExchangeSync(orig): %v", err)
+	}
+
+	// Two cache replays of req-orig, no usage of their own.
+	for _, id := range []string{"req-hit1", "req-hit2"} {
+		if err := storage.saveExchangeSync(
+			RequestLog{ID: id, CreatedAt: now, Model: "gpt-4o", Path: "/chat/completions"},
+			ResponseLog{RequestID: id, StatusCode: 200, FromCache: true, CacheHitRequestID: "req-orig"},
+			nil,
+		); err != nil {
+			t.Fatalf("saveExchangeSync(%s): %v", id, err)
+		}
+	}
+
+	daily, err := storage.DailyUsage(7)
+	if err != nil {
+		t.Fatalf("DailyUsage() error = %v", err)
+	}
+	if len(daily) != 1 {
+		t.Fatalf("len(daily) = %d, want 1", len(daily))
+	}
+	d := daily[0]
+	if d.SavedTokens != 200 {
+		t.Errorf("SavedTokens = %d, want 200 (2 replays x 100)", d.SavedTokens)
+	}
+	if d.CachedTokens != 40 {
+		t.Errorf("CachedTokens = %d, want 40 (only the original has usage)", d.CachedTokens)
+	}
+	if d.CacheHits != 2 {
+		t.Errorf("CacheHits = %d, want 2", d.CacheHits)
+	}
+	if d.TotalTokens != 100 {
+		t.Errorf("TotalTokens = %d, want 100 (replays cost 0)", d.TotalTokens)
+	}
+}
+
+func TestStorageUsageSummarySavedTokens(t *testing.T) {
+	storage, err := OpenStorage(StorageConfig{Path: filepath.Join(t.TempDir(), "summary_saved.db")})
+	if err != nil {
+		t.Fatalf("OpenStorage() error = %v", err)
+	}
+	defer storage.Close()
+
+	now := time.Now()
+	p80, c20, t100, ca40 := int64(80), int64(20), int64(100), int64(40)
+	if err := storage.saveExchangeSync(
+		RequestLog{ID: "req-orig", CreatedAt: now, Model: "gpt-4o", Path: "/chat/completions"},
+		ResponseLog{RequestID: "req-orig", StatusCode: 200},
+		&UsageLog{RequestID: "req-orig", PromptTokens: &p80, CompletionTokens: &c20, TotalTokens: &t100, CachedTokens: &ca40},
+	); err != nil {
+		t.Fatalf("saveExchangeSync(orig): %v", err)
+	}
+	for _, id := range []string{"req-hit1", "req-hit2"} {
+		if err := storage.saveExchangeSync(
+			RequestLog{ID: id, CreatedAt: now, Model: "gpt-4o", Path: "/chat/completions"},
+			ResponseLog{RequestID: id, StatusCode: 200, FromCache: true, CacheHitRequestID: "req-orig"},
+			nil,
+		); err != nil {
+			t.Fatalf("saveExchangeSync(%s): %v", id, err)
+		}
+	}
+
+	s, err := storage.UsageSummary(7)
+	if err != nil {
+		t.Fatalf("UsageSummary() error = %v", err)
+	}
+	if s.TotalRequests != 3 {
+		t.Errorf("TotalRequests = %d, want 3", s.TotalRequests)
+	}
+	if s.CacheHits != 2 {
+		t.Errorf("CacheHits = %d, want 2", s.CacheHits)
+	}
+	if s.SavedTokens != 200 {
+		t.Errorf("SavedTokens = %d, want 200 (2 replays x 100)", s.SavedTokens)
+	}
+	if s.CachedTokens != 40 {
+		t.Errorf("CachedTokens = %d, want 40", s.CachedTokens)
+	}
+	if s.PromptTokens != 80 {
+		t.Errorf("PromptTokens = %d, want 80", s.PromptTokens)
+	}
+	if s.TotalTokens != 100 {
+		t.Errorf("TotalTokens = %d, want 100 (replays cost 0)", s.TotalTokens)
 	}
 }
 

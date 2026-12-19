@@ -41,6 +41,8 @@ type DailyUsage struct {
 	TotalTokens      int64  `json:"total_tokens"`
 	PromptTokens     int64  `json:"prompt_tokens"`
 	CompletionTokens int64  `json:"completion_tokens"`
+	CachedTokens     int64  `json:"cached_tokens"`
+	SavedTokens      int64  `json:"saved_tokens"`
 	RequestCount     int64  `json:"request_count"`
 	CacheHits        int64  `json:"cache_hits"`
 }
@@ -52,6 +54,7 @@ type UsageSummary struct {
 	PromptTokens     int64 `json:"prompt_tokens"`
 	CompletionTokens int64 `json:"completion_tokens"`
 	CachedTokens     int64 `json:"cached_tokens"`
+	SavedTokens      int64 `json:"saved_tokens"`
 }
 
 type ModelUsageReport struct {

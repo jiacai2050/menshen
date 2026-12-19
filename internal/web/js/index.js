@@ -19,6 +19,7 @@ function overviewPage() {
         error: '',
         requestsChart: null,
         usageChart: null,
+        cacheSavingsChart: null,
         init() {
             const urlParams = new URLSearchParams(window.location.search);
             if (urlParams.has('days')) {
@@ -67,6 +68,7 @@ function overviewPage() {
             if (!this.daily || this.daily.length === 0) return;
             this.renderRequestsChart();
             this.renderTokensChart();
+            this.renderCacheSavingsChart();
         },
         renderRequestsChart() {
             const canvas = document.getElementById('requestsChart');
@@ -97,6 +99,7 @@ function overviewPage() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
                     scales: {
                         x: { stacked: true, grid: { display: false }, ticks: { color: textColor } },
                         y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, precision: 0 } }
@@ -114,7 +117,8 @@ function overviewPage() {
             if (this.usageChart) this.usageChart.destroy();
 
             const { isDark, textColor, gridColor } = chartTheme();
-            const promptBg = isDark ? 'rgba(139, 92, 246, 0.55)' : 'rgba(109, 40, 217, 0.68)';
+            const promptFreshBg = isDark ? 'rgba(139, 92, 246, 0.55)' : 'rgba(109, 40, 217, 0.68)';
+            const promptCachedBg = isDark ? 'rgba(251, 191, 36, 0.55)' : 'rgba(217, 119, 6, 0.68)';
             const compBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
 
             this.usageChart = new Chart(ctx, {
@@ -122,9 +126,14 @@ function overviewPage() {
                 data: {
                     labels: this.daily.map(d => d.date),
                     datasets: [{
-                        label: 'Prompt tokens',
-                        data: this.daily.map(d => d.prompt_tokens),
-                        backgroundColor: promptBg,
+                        label: 'Prompt (fresh)',
+                        data: this.daily.map(d => Math.max(0, d.prompt_tokens - (d.cached_tokens || 0))),
+                        backgroundColor: promptFreshBg,
+                        borderRadius: 3
+                    }, {
+                        label: 'Prompt (cached)',
+                        data: this.daily.map(d => d.cached_tokens || 0),
+                        backgroundColor: promptCachedBg,
                         borderRadius: 3
                     }, {
                         label: 'Completion tokens',
@@ -136,6 +145,7 @@ function overviewPage() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
                     scales: {
                         x: { stacked: true, grid: { display: false }, ticks: { color: textColor } },
                         y: { stacked: true, beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor } }
@@ -146,9 +156,51 @@ function overviewPage() {
                 }
             });
         },
-        hitRate() {
-            if (!this.summary.total_requests) return '0%';
-            return ((this.summary.cache_hits / this.summary.total_requests) * 100).toFixed(1) + '%';
+        renderCacheSavingsChart() {
+            const canvas = document.getElementById('cacheSavingsChart');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            if (this.cacheSavingsChart) this.cacheSavingsChart.destroy();
+
+            const { isDark, textColor, gridColor } = chartTheme();
+            const savedBg = isDark ? 'rgba(52, 211, 153, 0.55)' : 'rgba(5, 150, 105, 0.72)';
+            const hitsLine = isDark ? 'rgba(96, 165, 250, 0.95)' : 'rgba(29, 78, 216, 0.95)';
+
+            this.cacheSavingsChart = new Chart(ctx, {
+                data: {
+                    labels: this.daily.map(d => d.date),
+                    datasets: [{
+                        type: 'bar',
+                        label: 'Tokens saved',
+                        data: this.daily.map(d => d.saved_tokens || 0),
+                        backgroundColor: savedBg,
+                        borderRadius: 3,
+                        yAxisID: 'y'
+                    }, {
+                        type: 'line',
+                        label: 'Cache hits',
+                        data: this.daily.map(d => d.cache_hits || 0),
+                        borderColor: hitsLine,
+                        backgroundColor: hitsLine,
+                        tension: 0.3,
+                        pointRadius: 2,
+                        yAxisID: 'y1'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { color: textColor } },
+                        y: { beginAtZero: true, position: 'left', grid: { color: gridColor }, ticks: { color: textColor }, title: { display: true, text: 'Tokens saved', color: textColor } },
+                        y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, ticks: { color: textColor, precision: 0 }, title: { display: true, text: 'Cache hits', color: textColor } }
+                    },
+                    plugins: {
+                        legend: { position: 'bottom', labels: { color: textColor, boxWidth: 10, padding: 14 } }
+                    }
+                }
+            });
         }
     };
 }

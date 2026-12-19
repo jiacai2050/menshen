@@ -412,7 +412,11 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 			chunk := buffer[:n]
 			if _, err := w.Write(chunk); err != nil {
 				if errors.Is(r.Context().Err(), context.Canceled) {
-					logInfo("[%s] [%s] client canceled stream during write", requestLog.ID, requestLog.Provider)
+					// A complete stream the client closed after receiving is not a
+					// cancellation worth logging; only a truncated stream is.
+					if !auditor.IsComplete() {
+						logInfo("[%s] [%s] client canceled stream during write", requestLog.ID, requestLog.Provider)
+					}
 					clientCanceled = true
 				} else {
 					logError("[%s] [%s] stream response write failed: %v", requestLog.ID, requestLog.Provider, err)
@@ -435,7 +439,9 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 		}
 		if readErr != nil {
 			if errors.Is(readErr, context.Canceled) || errors.Is(r.Context().Err(), context.Canceled) {
-				logInfo("[%s] [%s] client canceled stream: %v", requestLog.ID, requestLog.Provider, readErr)
+				if !auditor.IsComplete() {
+					logInfo("[%s] [%s] client canceled stream: %v", requestLog.ID, requestLog.Provider, readErr)
+				}
 				clientCanceled = true
 			} else {
 				logError("[%s] [%s] stream response copy failed: %v", requestLog.ID, requestLog.Provider, readErr)
@@ -453,7 +459,10 @@ func (g *Gateway) proxyStream(w http.ResponseWriter, r *http.Request, requestBod
 	}
 
 	statusCode := resp.StatusCode
-	if clientCanceled {
+	// A client that hangs up after the full stream arrived (e.g. an agent that
+	// aborts the connection once it has the tool call) still got a complete
+	// response; only a genuinely truncated stream counts as client-canceled.
+	if clientCanceled && !auditor.IsComplete() {
 		statusCode = statusClientClosedRequest
 	} else if readFailed || writeFailed {
 		statusCode = http.StatusBadGateway

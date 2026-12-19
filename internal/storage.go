@@ -267,17 +267,21 @@ func (s *Storage) saveExchangeSync(request RequestLog, response ResponseLog, usa
 		}
 	}
 
-	// 4. Session index turn
-	turnMeta := extractSessionTurnMeta(
-		request.ID,
-		request.CreatedAt.UnixMilli(),
-		request.Path,
-		response.StatusCode,
-		request.RequestBody,
-		response.ResponseBody,
-	)
-	if _, err := insertSessionTurnTx(tx, turnMeta); err != nil {
-		return fmt.Errorf("index session turn: %w", err)
+	// 4. Session index turn. A cache replay is not a new conversation turn:
+	// its bodies are identical to the original request, so indexing it would
+	// duplicate the turn's hashes and inflate the session's turn count.
+	if !response.FromCache {
+		turnMeta := extractSessionTurnMeta(
+			request.ID,
+			request.CreatedAt.UnixMilli(),
+			request.Path,
+			response.StatusCode,
+			request.RequestBody,
+			response.ResponseBody,
+		)
+		if _, err := insertSessionTurnTx(tx, turnMeta); err != nil {
+			return fmt.Errorf("index session turn: %w", err)
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -499,7 +503,11 @@ func (s *Storage) UsageSummary(days int) (*UsageSummary, error) {
 			SUM(COALESCE(ul.total_tokens, 0)) AS total_tokens,
 			SUM(COALESCE(ul.prompt_tokens, 0)) AS prompt_tokens,
 			SUM(COALESCE(ul.completion_tokens, 0)) AS completion_tokens,
-			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens
+			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens,
+			SUM(CASE WHEN rs.from_cache = 1 THEN COALESCE((
+				SELECT oul.total_tokens FROM usage_logs oul
+				WHERE oul.request_id = rs.cache_hit_request_id
+			), 0) ELSE 0 END) AS saved_tokens
 		FROM request_logs rl
 		JOIN response_logs rs ON rs.request_id = rl.id
 		LEFT JOIN usage_logs ul ON ul.request_id = rl.id
@@ -511,6 +519,7 @@ func (s *Storage) UsageSummary(days int) (*UsageSummary, error) {
 		&summary.PromptTokens,
 		&summary.CompletionTokens,
 		&summary.CachedTokens,
+		&summary.SavedTokens,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query usage summary: %w", err)
@@ -525,6 +534,11 @@ func (s *Storage) DailyUsage(days int) ([]DailyUsage, error) {
 			SUM(COALESCE(ul.total_tokens, 0)) AS total_tokens,
 			SUM(COALESCE(ul.prompt_tokens, 0)) AS prompt_tokens,
 			SUM(COALESCE(ul.completion_tokens, 0)) AS completion_tokens,
+			SUM(COALESCE(ul.cached_tokens, 0)) AS cached_tokens,
+			SUM(CASE WHEN rs.from_cache = 1 THEN COALESCE((
+				SELECT oul.total_tokens FROM usage_logs oul
+				WHERE oul.request_id = rs.cache_hit_request_id
+			), 0) ELSE 0 END) AS saved_tokens,
 			COUNT(*) AS request_count,
 			SUM(CASE WHEN rs.from_cache = 1 THEN 1 ELSE 0 END) AS cache_hits
 		FROM request_logs rl
@@ -542,7 +556,7 @@ func (s *Storage) DailyUsage(days int) ([]DailyUsage, error) {
 	var results []DailyUsage
 	for rows.Next() {
 		var d DailyUsage
-		if err := rows.Scan(&d.Date, &d.TotalTokens, &d.PromptTokens, &d.CompletionTokens, &d.RequestCount, &d.CacheHits); err != nil {
+		if err := rows.Scan(&d.Date, &d.TotalTokens, &d.PromptTokens, &d.CompletionTokens, &d.CachedTokens, &d.SavedTokens, &d.RequestCount, &d.CacheHits); err != nil {
 			return nil, fmt.Errorf("scan daily usage: %w", err)
 		}
 		results = append(results, d)
@@ -693,7 +707,7 @@ func (s *Storage) backfillSessionTurnsBatch(limit int) (int, error) {
 		LEFT JOIN session_turns st ON st.request_id = rl.id
 		LEFT JOIN request_bodies rb ON rb.request_id = rl.id
 		LEFT JOIN response_bodies rsb ON rsb.request_id = rl.id
-		WHERE st.request_id IS NULL
+		WHERE st.request_id IS NULL AND rs.from_cache = 0
 		ORDER BY rl.created_at ASC
 		LIMIT ?
 	`, limit)
