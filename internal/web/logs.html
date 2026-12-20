@@ -9,7 +9,7 @@
     <script type="module" src="/js/logs.js"></script>
     <script defer src="/libs/alpine.min.js"></script>
 </head>
-<body x-data="logsPage" @keyup.escape.window="closeDetail()">
+<body x-data="logsPage" @keydown.window="handleKeydown($event)">
     <!-- Shared Single-Line Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
@@ -40,7 +40,7 @@
                     <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                     </svg>
-                    <input type="search" class="search-input" aria-label="Filter logs" placeholder="Search request ID, model, provider, path, or preview..." x-model="searchQuery" @input="scheduleFetch()">
+                    <input id="logs-search" type="search" class="search-input" aria-label="Filter logs" placeholder="Search request ID, model, provider, path, or preview... (/)" x-model="searchQuery" @input="scheduleFetch()">
                 </div>
 
                 <select class="period-select" aria-label="Status filter" style="height: 34px;" x-model="statusFilter" @change="fetchLogs()">
@@ -99,8 +99,8 @@
                                     </td>
                                 </tr>
                             </template>
-                            <template x-for="log in logs" :key="log.id">
-                                <tr class="clickable" @click="showDetail(log.id)">
+                            <template x-for="(log, logIdx) in logs" :key="log.id">
+                                <tr class="clickable" :data-log-idx="logIdx" :class="focusedLogIdx === logIdx ? 'is-kbd-focus' : ''" @click="focusedLogIdx = logIdx; showDetail(log.id)">
                                     <td class="tabular-nums" style="padding-right: 0.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                         <a :href="getPermalink(log.id)" @click.prevent.stop="showDetail(log.id)" class="step-log-link" style="color: var(--ink-primary);" x-text="formatDate(log.created_at)"></a>
                                     </td>
@@ -168,15 +168,12 @@
             <div class="panel" x-show="!detailLoading && selectedLog">
                 <!-- Metadata Strip -->
                 <div class="dialog-meta-bar">
-                    <span style="font-family: var(--font-mono); color: var(--ink-primary);" x-text="selectedLog?.id"></span>
-                    <span class="sep">&middot;</span>
-                    <span x-text="formatDate(selectedLog?.created_at)"></span>
-                    <span class="sep">&middot;</span>
-                    <span x-text="(selectedLog?.model || '-') + ' (' + (selectedLog?.path || '') + ')'"></span>
-                    <span class="sep">&middot;</span>
-                    <span x-text="formatDuration(selectedLog?.duration_ms) + ' · ' + formatNumber(selectedLog?.total_tokens) + ' tokens'"></span>
-                    <span class="sep">&middot;</span>
-                    <span>Raw size: <strong style="color: var(--ink-primary);" x-text="formatBytes(currentBodyLength())"></strong></span>
+                    <span class="stage-stat" style="font-family: var(--font-mono); color: var(--ink-primary);" x-text="selectedLog?.id"></span>
+                    <span class="stage-stat" x-text="formatDate(selectedLog?.created_at)"></span>
+                    <span class="stage-stat stage-stat-models" :title="(selectedLog?.model || '-') + ' (' + (selectedLog?.path || '') + ')'" x-text="(selectedLog?.model || '-') + ' (' + (selectedLog?.path || '') + ')'"></span>
+                    <span class="stage-stat" x-text="formatDuration(selectedLog?.duration_ms)"></span>
+                    <span class="stage-stat" x-text="formatNumber(selectedLog?.total_tokens) + ' tokens'"></span>
+                    <span class="stage-stat">Raw size: <strong style="color: var(--ink-primary);" x-text="formatBytes(currentBodyLength())"></strong></span>
                 </div>
 
                 <!-- Tabs & Actions Bar -->
@@ -227,15 +224,16 @@
                                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; font-size: var(--text-sm); color: var(--ink-muted);" x-show="parsedRequest.messages.length > 1">
                                             <span x-text="parsedRequest.messages.length + ' messages in request'"></span>
                                             <div style="display: flex; gap: 0.4rem;">
+                                                <button type="button" class="btn" style="height: 26px; padding: 0 0.55rem;" @click="jumpToLatestMessage()" title="Jump to latest message">Latest &darr;</button>
                                                 <button type="button" class="btn" style="height: 26px; padding: 0 0.55rem;" @click="setAllMessagesCollapsed(false)">Expand all</button>
                                                 <button type="button" class="btn" style="height: 26px; padding: 0 0.55rem;" @click="setAllMessagesCollapsed(true)">Collapse all</button>
                                             </div>
                                         </div>
 
-                                        <div class="step-flow" style="padding: 0;">
+                                        <div id="req-messages-list" class="step-flow" style="padding: 0;">
                                             <template x-for="(msg, idx) in parsedRequest.messages.slice(0, visibleReqMessages)" :key="idx">
-                                                <div class="step-block" style="margin-bottom: 0;">
-                                                    <div class="step-meta-row" style="cursor: pointer;" @click="msg._collapsed = !msg._collapsed">
+                                                <div class="step-block" :data-msg-idx="idx" :class="focusedMsgIdx === idx ? 'is-kbd-focus' : ''" style="margin-bottom: 0;">
+                                                    <div class="step-meta-row" style="cursor: pointer;" @click="focusedMsgIdx = idx; msg._collapsed = !msg._collapsed">
                                                         <div class="step-meta-left">
                                                             <span class="msg-role" style="margin: 0;" :class="'msg-role-' + (msg.role || 'user')" x-text="msg.role"></span>
                                                             <span x-show="(msg.content?.length || 0) > 0" x-text="formatNumber(msg.content?.length || 0) + ' chars'"></span>
@@ -357,6 +355,29 @@
     </main>
 
     {{FOOTER}}
+
+    <!-- Keyboard Shortcuts Help Modal -->
+    <div class="kbd-modal-backdrop" x-show="showShortcuts" x-cloak @click.self="showShortcuts = false">
+        <div class="kbd-modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+            <div class="kbd-modal-head">
+                <h2>Keyboard shortcuts</h2>
+                <button type="button" class="btn" style="height: 26px; padding: 0 0.5rem;" @click="showShortcuts = false">Esc</button>
+            </div>
+            <div class="kbd-section-title">Logs list</div>
+            <div class="kbd-row"><span>Next / previous log</span><span class="kbd-keys"><kbd>j</kbd><kbd>k</kbd></span></div>
+            <div class="kbd-row"><span>Open selected log</span><span class="kbd-keys"><kbd>Enter</kbd></span></div>
+            <div class="kbd-row"><span>Focus search</span><span class="kbd-keys"><kbd>/</kbd></span></div>
+            <div class="kbd-section-title">Log detail</div>
+            <div class="kbd-row"><span>Next / previous message</span><span class="kbd-keys"><kbd>j</kbd><kbd>k</kbd></span></div>
+            <div class="kbd-row"><span>Toggle focused message</span><span class="kbd-keys"><kbd>o</kbd></span></div>
+            <div class="kbd-row"><span>Next / previous log</span><span class="kbd-keys"><kbd>J</kbd><kbd>K</kbd></span></div>
+            <div class="kbd-row"><span>Request / Response tab</span><span class="kbd-keys"><kbd>1</kbd><kbd>2</kbd></span></div>
+            <div class="kbd-row"><span>Jump to latest message / top</span><span class="kbd-keys"><kbd>G</kbd><kbd>g</kbd><kbd>g</kbd></span></div>
+            <div class="kbd-row"><span>Collapse / expand messages</span><span class="kbd-keys"><kbd>c</kbd></span></div>
+            <div class="kbd-row"><span>Back to list</span><span class="kbd-keys"><kbd>Esc</kbd></span></div>
+            <div class="kbd-row"><span>Show / hide shortcuts</span><span class="kbd-keys"><kbd>?</kbd></span></div>
+        </div>
+    </div>
 
 </body>
 </html>

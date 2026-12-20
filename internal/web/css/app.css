@@ -459,9 +459,10 @@ body.workspace-body {
 
 .stage-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.65rem 1rem;
     padding: 0.85rem 1.75rem;
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-canvas);
@@ -470,7 +471,7 @@ body.workspace-body {
 
 .stage-header-info {
     min-width: 0;
-    flex: 1;
+    flex: 1 1 360px;
 }
 
 .stage-title {
@@ -488,10 +489,24 @@ body.workspace-body {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.2rem 0.85rem;
     font-size: var(--text-sm);
     color: var(--ink-secondary);
     font-variant-numeric: tabular-nums;
+}
+
+.stage-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+.stage-stat-models {
+    display: inline-block;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .sep {
@@ -500,6 +515,7 @@ body.workspace-body {
 
 .stage-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     flex-shrink: 0;
@@ -698,8 +714,10 @@ body.workspace-body {
 
 .step-meta-left {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.55rem;
+    gap: 0.25rem 0.75rem;
+    min-width: 0;
 }
 
 .step-index {
@@ -712,6 +730,30 @@ body.workspace-body {
     font-size: 0.78rem;
     font-weight: 600;
     letter-spacing: -0.01em;
+}
+
+.step-role-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.1rem 0.45rem;
+    border-radius: 5px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background: var(--bg-subtle);
+    color: var(--ink-secondary);
+}
+
+.step-role-tag.is-user {
+    background: var(--bg-user-bubble);
+    color: var(--role-user);
+}
+
+.step-role-tag.is-tool {
+    color: var(--role-tool);
+}
+
+.step-role-tag.is-assistant {
+    color: var(--role-assistant);
 }
 
 .step-err-tag {
@@ -1262,4 +1304,99 @@ body.workspace-body {
     .charts-grid, .breakdown-grid { grid-template-columns: 1fr; }
     .logs-toolbar { grid-template-columns: 1fr 1fr; }
     .logs-toolbar .search-wrap { grid-column: 1 / -1; }
+}
+
+/* Keyboard Navigation & Shortcut Help */
+.step-block.is-kbd-focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--bg-active);
+}
+
+.data-table tr.is-kbd-focus td {
+    background: var(--bg-hover);
+}
+
+.data-table tr.is-kbd-focus td:first-child {
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.kbd-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(15, 23, 42, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.kbd-modal {
+    width: 100%;
+    max-width: 440px;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.25);
+    padding: 1.15rem 1.25rem;
+}
+
+.kbd-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.85rem;
+}
+
+.kbd-modal-head h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--ink-primary);
+}
+
+.kbd-section-title {
+    margin: 0.85rem 0 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+.kbd-section-title:first-of-type {
+    margin-top: 0;
+}
+
+.kbd-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.32rem 0;
+    font-size: var(--text-sm);
+    color: var(--ink-secondary);
+}
+
+.kbd-keys {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+}
+
+.kbd-keys kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 0.38rem;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 600;
 }

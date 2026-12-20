@@ -9,7 +9,7 @@
     <script type="module" src="/js/sessions.js"></script>
     <script defer src="/libs/alpine.min.js"></script>
 </head>
-<body class="workspace-body" x-data="sessionsWorkspace">
+<body class="workspace-body" x-data="sessionsWorkspace" @keydown.window="handleKeydown($event)">
     <!-- Single-line Full-Width Top Navigation -->
     <header class="topbar">
         <div class="topbar-left">
@@ -36,7 +36,7 @@
                     <svg class="icon search-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                     </svg>
-                    <input type="search" class="search-input" aria-label="Search sessions" placeholder="Filter prompt, model, provider..." x-model="searchQuery">
+                    <input id="sessions-search" type="search" class="search-input" aria-label="Search sessions" placeholder="Filter prompt, model, provider... (/)" x-model="searchQuery">
                 </div>
                 <div class="sidebar-subbar" style="flex-wrap: wrap; gap: 0.4rem;">
                     <label class="toggle-check">
@@ -135,19 +135,17 @@
                                 <h1 class="stage-title" :title="selectedSession.title" x-text="selectedSession.title || selectedSession.id"></h1>
                             </div>
                             <div class="stage-stats">
-                                <span x-text="(selectedSession.turns || 0) + ' turns'"></span>
+                                <span class="stage-stat" x-text="(selectedSession.turns || 0) + ' turns'"></span>
                                 <template x-if="(selectedSession.tool_calls || 0) > 0">
-                                    <span x-text="'· ' + selectedSession.tool_calls + ' tools'"></span>
+                                    <span class="stage-stat" x-text="selectedSession.tool_calls + ' tools'"></span>
                                 </template>
-                                <span class="sep">&middot;</span>
-                                <span x-text="formatNumber(selectedSession.total_tokens) + ' tokens'"></span>
-                                <span x-show="(selectedSession.cached_tokens || 0) > 0" x-text="'(' + formatNumber(selectedSession.cached_tokens) + ' cached)'"></span>
-                                <span class="sep">&middot;</span>
-                                <span x-text="formatDuration(selectedSession.total_duration_ms)"></span>
-                                <span class="sep" x-show="(selectedSession.models || []).length">&middot;</span>
-                                <span x-show="(selectedSession.models || []).length" x-text="(selectedSession.models || []).join(', ')"></span>
-                                <span class="sep" x-show="(selectedSession.compacted_count || 0) > 0">&middot;</span>
-                                <span style="color: var(--status-compact); font-weight: 500;" x-show="(selectedSession.compacted_count || 0) > 0" x-text="selectedSession.compacted_count + ' compacted'"></span>
+                                <span class="stage-stat">
+                                    <span x-text="formatNumber(selectedSession.total_tokens) + ' tokens'"></span>
+                                    <span x-show="(selectedSession.cached_tokens || 0) > 0" x-text="'(' + formatNumber(selectedSession.cached_tokens) + ' cached)'"></span>
+                                </span>
+                                <span class="stage-stat" x-text="formatDuration(selectedSession.total_duration_ms)"></span>
+                                <span class="stage-stat stage-stat-models" x-show="(selectedSession.models || []).length" :title="(selectedSession.models || []).join(', ')" x-text="(selectedSession.models || []).join(', ')"></span>
+                                <span class="stage-stat" style="color: var(--status-compact); font-weight: 500;" x-show="(selectedSession.compacted_count || 0) > 0" x-text="selectedSession.compacted_count + ' compacted'"></span>
                             </div>
                         </div>
 
@@ -197,31 +195,29 @@
                                         </details>
                                     </template>
 
-                                    <template x-for="step in visibleStepsList()" :key="step.request_id">
+                                    <template x-for="(step, stepIdx) in visibleStepsList()" :key="step.request_id">
                                         <div>
                                             <div class="compact-separator" x-show="step.compacted">
                                                 <span>Context compacted, session continued</span>
                                             </div>
 
-                                            <section class="step-block" :class="isStepCollapsed(step.request_id) ? 'is-collapsed' : ''">
-                                                <div class="step-meta-row" role="button" tabindex="0" :aria-expanded="!isStepCollapsed(step.request_id)" @click="toggleStep(step.request_id)" @keydown.enter.prevent="toggleStep(step.request_id)" @keydown.space.prevent="toggleStep(step.request_id)">
+                                            <section class="step-block" :data-step-idx="stepIdx" :class="[isStepCollapsed(step.request_id) ? 'is-collapsed' : '', focusedStepIdx === stepIdx ? 'is-kbd-focus' : '']">
+                                                <div class="step-meta-row" role="button" tabindex="0" :aria-expanded="!isStepCollapsed(step.request_id)" @click="focusedStepIdx = stepIdx; toggleStep(step.request_id)" @keydown.enter.prevent="focusedStepIdx = stepIdx; toggleStep(step.request_id)" @keydown.space.prevent="focusedStepIdx = stepIdx; toggleStep(step.request_id)">
                                                     <div class="step-meta-left">
                                                         <svg class="icon step-chevron" viewBox="0 0 24 24" aria-hidden="true">
                                                             <polyline points="6 9 12 15 18 9"/>
                                                         </svg>
                                                         <span class="step-index" x-text="'Step ' + step.index"></span>
+                                                        <span class="step-role-tag" :class="'is-' + stepSenderRole(step)" x-show="stepSenderLabel(step)" x-text="stepSenderLabel(step)"></span>
                                                         <span class="step-err-tag" x-show="step.status_code >= 400" x-text="formatStatus(step.status_code)"></span>
                                                         <span class="step-cache-tag" x-show="step.from_cache">Cache hit</span>
                                                         <span x-text="(step.provider || 'default') + ' / ' + (step.model || '-')"></span>
                                                     </div>
                                                     <div class="step-meta-left">
-                                                        <span x-text="formatDate(step.created_at)"></span>
-                                                        <span>&middot;</span>
-                                                        <span x-text="formatDuration(step.duration_ms)"></span>
-                                                        <span>&middot;</span>
-                                                        <span x-text="formatNumber(step.total_tokens) + ' tok'"></span>
-                                                        <span>&middot;</span>
-                                                        <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="step-log-link" @click.stop>Log &nearr;</a>
+                                                        <span class="stage-stat" x-text="formatDate(step.created_at)"></span>
+                                                        <span class="stage-stat" x-text="formatDuration(step.duration_ms)"></span>
+                                                        <span class="stage-stat" x-text="formatNumber(step.total_tokens) + ' tok'"></span>
+                                                        <a :href="'/logs/' + encodeURIComponent(step.request_id)" target="_blank" class="step-log-link stage-stat" @click.stop>Log &nearr;</a>
                                                     </div>
                                                 </div>
 
@@ -338,6 +334,25 @@
                 </div>
             </template>
         </main>
+    </div>
+
+    <!-- Keyboard Shortcuts Help Modal -->
+    <div class="kbd-modal-backdrop" x-show="showShortcuts" x-cloak @click.self="showShortcuts = false">
+        <div class="kbd-modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+            <div class="kbd-modal-head">
+                <h2>Keyboard shortcuts</h2>
+                <button type="button" class="btn" style="height: 26px; padding: 0 0.5rem;" @click="showShortcuts = false">Esc</button>
+            </div>
+            <div class="kbd-section-title">Sessions</div>
+            <div class="kbd-row"><span>Next / previous step</span><span class="kbd-keys"><kbd>j</kbd><kbd>k</kbd></span></div>
+            <div class="kbd-row"><span>Toggle focused step</span><span class="kbd-keys"><kbd>o</kbd></span></div>
+            <div class="kbd-row"><span>Next / previous session</span><span class="kbd-keys"><kbd>J</kbd><kbd>K</kbd></span></div>
+            <div class="kbd-row"><span>Jump to latest step</span><span class="kbd-keys"><kbd>G</kbd></span></div>
+            <div class="kbd-row"><span>Jump to top</span><span class="kbd-keys"><kbd>g</kbd><kbd>g</kbd></span></div>
+            <div class="kbd-row"><span>Collapse / expand all steps</span><span class="kbd-keys"><kbd>c</kbd></span></div>
+            <div class="kbd-row"><span>Focus search</span><span class="kbd-keys"><kbd>/</kbd></span></div>
+            <div class="kbd-row"><span>Show / hide shortcuts</span><span class="kbd-keys"><kbd>?</kbd></span></div>
+        </div>
     </div>
 
 </body>

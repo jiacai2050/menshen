@@ -23,6 +23,10 @@ function logsPage() {
         showReasoning: true,
         copiedTarget: null,
         visibleReqMessages: 30,
+        focusedLogIdx: -1,
+        focusedMsgIdx: -1,
+        showShortcuts: false,
+        _lastGTime: 0,
         _rawCacheKey: '',
         _rawCacheVal: '',
         _searchTimer: null,
@@ -49,6 +53,7 @@ function logsPage() {
 
             if (initialId) {
                 this.showDetail(initialId, false);
+                this.fetchLogs(true);
             } else {
                 this.fetchLogs();
             }
@@ -95,16 +100,21 @@ function logsPage() {
             return params.toString();
         },
 
-        fetchLogs() {
+        fetchLogs(silent = false) {
             this.loading = true;
+            this.focusedLogIdx = -1;
             fetchJSON('/__report/logs?' + this.logsQueryParams(0))
                 .then(page => {
                     this.logs = page.entries || [];
                     this.total = page.total || 0;
-                    this.error = '';
+                    if (!silent && !this.activeLogId) {
+                        this.error = '';
+                    }
                 })
                 .catch(err => {
-                    this.error = 'Failed to load audit logs: ' + err.message;
+                    if (!silent && !this.activeLogId) {
+                        this.error = 'Failed to load audit logs: ' + err.message;
+                    }
                 })
                 .finally(() => {
                     this.loading = false;
@@ -157,6 +167,7 @@ function logsPage() {
             this.viewMode = 'messages';
             this.showReasoning = true;
             this.visibleReqMessages = 30;
+            this.focusedMsgIdx = -1;
 
             // Update URL permalink
             if (pushState) {
@@ -447,6 +458,179 @@ function logsPage() {
         setAllMessagesCollapsed(collapsed) {
             if (this.parsedRequest && this.parsedRequest.messages) {
                 this.parsedRequest.messages.forEach(m => m._collapsed = collapsed);
+            }
+        },
+
+        jumpToLatestMessage() {
+            const total = this.parsedRequest?.messages?.length || 0;
+            if (total === 0) return;
+            if (this.visibleReqMessages < total) {
+                this.visibleReqMessages = total;
+            }
+            this.focusedMsgIdx = total - 1;
+            this.$nextTick(() => {
+                const list = document.getElementById('req-messages-list');
+                const blocks = list?.querySelectorAll('.step-block');
+                const last = blocks && blocks.length > 0 ? blocks[blocks.length - 1] : null;
+                if (last) {
+                    last.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                }
+            });
+        },
+
+        moveMessageFocus(delta) {
+            const total = this.parsedRequest?.messages?.length || 0;
+            if (total === 0 || this.viewMode !== 'messages' || this.activeBodyTab !== 'request') return;
+            let next = this.focusedMsgIdx;
+            if (next < 0) {
+                next = delta > 0 ? 0 : total - 1;
+            } else {
+                next = Math.max(0, Math.min(total - 1, next + delta));
+            }
+            if (next >= this.visibleReqMessages) {
+                this.visibleReqMessages = Math.min(total, next + 10);
+            }
+            this.focusedMsgIdx = next;
+            this.$nextTick(() => {
+                const el = document.querySelector(`#req-messages-list .step-block[data-msg-idx="${next}"]`);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        },
+
+        toggleAllMessages() {
+            const msgs = this.parsedRequest?.messages || [];
+            if (msgs.length === 0) return;
+            const allCollapsed = msgs.every(m => !!m._collapsed);
+            this.setAllMessagesCollapsed(!allCollapsed);
+        },
+
+        moveLogFocus(delta) {
+            const total = this.logs.length;
+            if (total === 0) return;
+            let next = this.focusedLogIdx;
+            if (next < 0) {
+                next = delta > 0 ? 0 : total - 1;
+            } else {
+                next = Math.max(0, Math.min(total - 1, next + delta));
+            }
+            this.focusedLogIdx = next;
+            this.$nextTick(() => {
+                const row = document.querySelector(`tr[data-log-idx="${next}"]`);
+                if (row) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        },
+
+        switchDetailLog(delta) {
+            if (!this.activeLogId || this.logs.length === 0) return;
+            const cur = this.logs.findIndex(l => l.id === this.activeLogId);
+            if (cur < 0) return;
+            const next = Math.max(0, Math.min(this.logs.length - 1, cur + delta));
+            if (next !== cur && this.logs[next]) {
+                this.focusedLogIdx = next;
+                this.showDetail(this.logs[next].id);
+            }
+        },
+
+        handleKeydown(e) {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+            if (e.key === 'Escape') {
+                if (this.showShortcuts) {
+                    this.showShortcuts = false;
+                    return;
+                }
+                if (isEditableTarget(e.target)) {
+                    e.target.blur();
+                    return;
+                }
+                if (this.activeLogId) {
+                    this.closeDetail();
+                }
+                return;
+            }
+
+            if (isEditableTarget(e.target)) return;
+
+            if (e.key === '?') {
+                e.preventDefault();
+                this._lastGTime = 0;
+                this.showShortcuts = !this.showShortcuts;
+                return;
+            }
+            if (this.showShortcuts) return;
+            if (e.key !== 'g') this._lastGTime = 0;
+
+            if (!this.activeLogId) {
+                if (e.key === '/') {
+                    e.preventDefault();
+                    const input = document.getElementById('logs-search');
+                    if (input) {
+                        input.focus();
+                        input.select();
+                    }
+                } else if (e.key === 'j') {
+                    e.preventDefault();
+                    this.moveLogFocus(1);
+                } else if (e.key === 'k') {
+                    e.preventDefault();
+                    this.moveLogFocus(-1);
+                } else if (e.key === 'Enter' && this.focusedLogIdx >= 0 && this.logs[this.focusedLogIdx]) {
+                    e.preventDefault();
+                    this.showDetail(this.logs[this.focusedLogIdx].id);
+                }
+                return;
+            }
+
+            // Detail view shortcuts
+            if (e.key === 'j') {
+                e.preventDefault();
+                this.moveMessageFocus(1);
+            } else if (e.key === 'k') {
+                e.preventDefault();
+                this.moveMessageFocus(-1);
+            } else if (e.key === 'o') {
+                const msgs = this.parsedRequest?.messages || [];
+                if (this.viewMode === 'messages' && this.activeBodyTab === 'request' && this.focusedMsgIdx >= 0 && msgs[this.focusedMsgIdx]) {
+                    e.preventDefault();
+                    msgs[this.focusedMsgIdx]._collapsed = !msgs[this.focusedMsgIdx]._collapsed;
+                }
+            } else if (e.key === 'J') {
+                e.preventDefault();
+                this.switchDetailLog(1);
+            } else if (e.key === 'K') {
+                e.preventDefault();
+                this.switchDetailLog(-1);
+            } else if (e.key === '1') {
+                e.preventDefault();
+                this.activeBodyTab = 'request';
+            } else if (e.key === '2') {
+                e.preventDefault();
+                this.activeBodyTab = 'response';
+            } else if (e.key === 'c') {
+                if (this.viewMode === 'messages' && this.activeBodyTab === 'request') {
+                    e.preventDefault();
+                    this.toggleAllMessages();
+                }
+            } else if (e.key === 'G') {
+                if (this.viewMode === 'messages' && this.activeBodyTab === 'request') {
+                    e.preventDefault();
+                    this.jumpToLatestMessage();
+                } else {
+                    e.preventDefault();
+                    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+                }
+            } else if (e.key === 'g') {
+                const now = Date.now();
+                if (now - this._lastGTime < 450) {
+                    this._lastGTime = 0;
+                    e.preventDefault();
+                    if (this.viewMode === 'messages' && this.activeBodyTab === 'request' && (this.parsedRequest?.messages?.length || 0) > 0) {
+                        this.focusedMsgIdx = 0;
+                    }
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                } else {
+                    this._lastGTime = now;
+                }
             }
         },
 

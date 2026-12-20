@@ -17,6 +17,9 @@ function sessionsWorkspace() {
         viewMode: 'timeline',
         visibleSteps: 30,
         collapsedSteps: {},
+        focusedStepIdx: -1,
+        showShortcuts: false,
+        _lastGTime: 0,
         copiedTarget: '',
         _rawCacheKey: '',
         _rawCacheVal: '',
@@ -173,10 +176,134 @@ function sessionsWorkspace() {
             if (this.visibleSteps < total) {
                 this.visibleSteps = total;
             }
+            this.focusedStepIdx = total - 1;
             this.$nextTick(() => {
                 const el = document.getElementById('stage-scroll');
                 if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
             });
+        },
+
+        jumpToTop() {
+            const total = this.selectedSession?.steps?.length || 0;
+            if (total > 0) this.focusedStepIdx = 0;
+            const el = document.getElementById('stage-scroll');
+            if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
+        },
+
+        moveStepFocus(delta) {
+            const total = this.selectedSession?.steps?.length || 0;
+            if (total === 0 || this.viewMode !== 'timeline') return;
+            let next = this.focusedStepIdx;
+            if (next < 0) {
+                next = delta > 0 ? 0 : total - 1;
+            } else {
+                next = Math.max(0, Math.min(total - 1, next + delta));
+            }
+            if (next >= this.visibleSteps) {
+                this.visibleSteps = Math.min(total, next + 10);
+            }
+            this.focusedStepIdx = next;
+            this.$nextTick(() => {
+                const el = document.querySelector(`.step-block[data-step-idx="${next}"]`);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        },
+
+        switchSession(delta) {
+            const list = this.filteredSessions();
+            if (list.length === 0) return;
+            const cur = list.findIndex(s => s.id === this.activeSessionId);
+            const next = cur < 0
+                ? (delta > 0 ? 0 : list.length - 1)
+                : Math.max(0, Math.min(list.length - 1, cur + delta));
+            if (list[next] && list[next].id !== this.activeSessionId) {
+                this.selectSession(list[next].id);
+                this.$nextTick(() => {
+                    const activeEl = document.querySelector('.session-item.active');
+                    if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                });
+            }
+        },
+
+        handleKeydown(e) {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+            if (e.key === 'Escape') {
+                if (this.showShortcuts) {
+                    this.showShortcuts = false;
+                    return;
+                }
+                if (isEditableTarget(e.target)) {
+                    e.target.blur();
+                    return;
+                }
+                if (window.innerWidth <= 900 && this.activeSessionId) {
+                    this.clearSelection();
+                }
+                return;
+            }
+
+            if (isEditableTarget(e.target)) return;
+
+            if (e.key === '?') {
+                e.preventDefault();
+                this._lastGTime = 0;
+                this.showShortcuts = !this.showShortcuts;
+                return;
+            }
+            if (this.showShortcuts) return;
+            if (e.key !== 'g') this._lastGTime = 0;
+
+            if (e.key === '/') {
+                e.preventDefault();
+                const input = document.getElementById('sessions-search');
+                if (input) {
+                    input.focus();
+                    input.select();
+                }
+                return;
+            }
+
+            if (e.key === 'j') {
+                e.preventDefault();
+                this.moveStepFocus(1);
+            } else if (e.key === 'k') {
+                e.preventDefault();
+                this.moveStepFocus(-1);
+            } else if (e.key === 'J') {
+                e.preventDefault();
+                this.switchSession(1);
+            } else if (e.key === 'K') {
+                e.preventDefault();
+                this.switchSession(-1);
+            } else if (e.key === 'o') {
+                const steps = this.selectedSession?.steps || [];
+                if (this.viewMode === 'timeline' && this.focusedStepIdx >= 0 && steps[this.focusedStepIdx]) {
+                    e.preventDefault();
+                    this.toggleStep(steps[this.focusedStepIdx].request_id);
+                }
+            } else if (e.key === 'c') {
+                if (this.selectedSession && this.viewMode === 'timeline') {
+                    e.preventDefault();
+                    this.toggleAllSteps();
+                }
+            } else if (e.key === 'G') {
+                if (this.selectedSession && this.viewMode === 'timeline') {
+                    e.preventDefault();
+                    this.jumpToLatest();
+                }
+            } else if (e.key === 'g') {
+                const now = Date.now();
+                if (now - this._lastGTime < 450) {
+                    this._lastGTime = 0;
+                    if (this.selectedSession && this.viewMode === 'timeline') {
+                        e.preventDefault();
+                        this.jumpToTop();
+                    }
+                } else {
+                    this._lastGTime = now;
+                }
+            }
         },
 
         async selectSession(id, pushState = true) {
@@ -187,6 +314,7 @@ function sessionsWorkspace() {
             this.viewMode = 'timeline';
             this.visibleSteps = 30;
             this.collapsedSteps = {};
+            this.focusedStepIdx = -1;
 
             if (pushState) {
                 const target = this.getPermalink(id);
@@ -223,7 +351,9 @@ function sessionsWorkspace() {
         clearSelection() {
             this.activeSessionId = '';
             this.selectedSession = null;
+            this.detailLoading = false;
             this.collapsedSteps = {};
+            this.focusedStepIdx = -1;
             if (window.location.pathname !== '/sessions') {
                 window.history.pushState({}, '', '/sessions');
             }
@@ -381,6 +511,20 @@ function sessionsWorkspace() {
         roleLabel(role) {
             const map = { user: 'User', assistant: 'Assistant', tool: 'Tool', system: 'System' };
             return map[role] || (role ? role.charAt(0).toUpperCase() + role.slice(1) : 'User');
+        },
+
+        stepSenderRole(step) {
+            const msgs = step?.new_messages || [];
+            if (msgs.some(m => m.role === 'user')) return 'user';
+            if (msgs.some(m => m.role === 'tool')) return 'tool';
+            if (msgs.length > 0 && msgs[0].role) return msgs[0].role;
+            if (step?.response_message) return 'assistant';
+            return '';
+        },
+
+        stepSenderLabel(step) {
+            const role = this.stepSenderRole(step);
+            return role ? this.roleLabel(role) : '';
         },
 
         formatStatus(code) {
