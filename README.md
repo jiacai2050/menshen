@@ -1,5 +1,10 @@
 # menshen (门神)
 
+[![CI](https://github.com/jiacai2050/menshen/actions/workflows/ci.yml/badge.svg)](https://github.com/jiacai2050/menshen/actions/workflows/ci.yml)
+[![Atomgit](https://atomgit.com/jiacai2050/menshen/star/badge.svg)](https://atomgit.com/jiacai2050/menshen)
+[![Release](https://img.shields.io/github/v/release/jiacai2050/menshen)](https://github.com/jiacai2050/menshen/releases)
+[![License](https://img.shields.io/github/license/jiacai2050/menshen)](LICENSE)
+
 English | [简体中文](README.zh-CN.md)
 
 A local-first AI gateway in one Go binary.
@@ -52,7 +57,7 @@ flowchart LR
 - **Centralized Key Management**: All upstream keys live in one local `config.toml`; clients only see a local gateway token (or pass their own keys through). Keys never leave your machine, and no third-party cloud proxy is involved.
 - **Automatic Routing & Failover**: Glob patterns route models to weighted primaries and cold standbys, with model-name rewriting, retries, and request hedging on errors and `429` rate limits, before your client sees a failure.
 - **Session Sync Across Agents**: Traffic from Claude Code, Cursor, or any OpenAI/Anthropic SDK is reassembled into full conversation timelines: every turn, tool call, retry, and context compaction. Export as Markdown/JSON and continue the same conversation in a different agent.
-- **Agent Integrations**: For agents that can't point at a custom base URL, menshen captures their model calls through native hooks (`POST /__ingest`) instead of proxying. [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html) (`menshen -agy-hook`) and [GitHub Copilot CLI](https://jiacai2050.github.io/menshen/docs/copilot.html) (`menshen -copilot-hook`) are supported today.
+- **Agent Integrations**: For agents that can't use a custom API endpoint, menshen captures their model calls through native hooks (`POST /__ingest`) instead of proxying. [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html) (`menshen -agy-hook`) and [GitHub Copilot CLI](https://jiacai2050.github.io/menshen/docs/copilot.html) (`menshen -copilot-hook`) are supported today.
 
 | Overview & Trends | Audit Logs |
 | :---: | :---: |
@@ -66,7 +71,7 @@ flowchart LR
 
 ```bash
 # macOS & Linux one-liner (supports --version, --prefix, --china)
-curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh
+curl -fsSL https://jiacai2050.github.io/menshen/install.sh | bash
 
 # Or via Go (1.25+)
 go install github.com/jiacai2050/menshen@latest

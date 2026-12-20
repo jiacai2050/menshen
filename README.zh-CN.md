@@ -1,10 +1,15 @@
 # menshen (门神)
 
+[![CI](https://github.com/jiacai2050/menshen/actions/workflows/ci.yml/badge.svg)](https://github.com/jiacai2050/menshen/actions/workflows/ci.yml)
+[![Atomgit](https://atomgit.com/jiacai2050/menshen/star/badge.svg)](https://atomgit.com/jiacai2050/menshen)
+[![Release](https://img.shields.io/github/v/release/jiacai2050/menshen)](https://github.com/jiacai2050/menshen/releases)
+[![License](https://img.shields.io/github/license/jiacai2050/menshen)](LICENSE)
+
 [English](README.md) | 简体中文
 
-一个 Go 二进制实现的本地优先 AI 网关。
+运行在本地的 AI 网关，单二进制开箱即用。
 
-面向 Coding Agent 工作流：统一密钥管理，带权重容灾的模型路由，多 Agent 会话同步。
+专为 Coding Agent 工作流设计：统一管理密钥、按权重路由并自动容灾、跨 Agent 同步会话。
 
 **[官网](https://jiacai2050.github.io/menshen/)** · **[文档](https://jiacai2050.github.io/menshen/docs/)**
 
@@ -49,10 +54,10 @@ flowchart LR
 
 ## 亮点
 
-- **Key 集中管理**：所有上游密钥只存放在本地一份 `config.toml` 里，不经过任何第三方云代理；客户端只会看到本地网关 token（也可以透传自己的密钥）。
-- **自动路由与容灾**：用 glob 模式把模型路由到带权重的主 provider 和冷备 provider，支持模型名改写、错误与 `429` 限流时的重试和请求对冲——在你的客户端感知到失败之前完成切换。
-- **会话跨 Agent 同步**：Claude Code、Cursor 或任何 OpenAI/Anthropic SDK 的流量会被重建成完整会话时间线：每一轮对话、工具调用、重试、上下文压缩。导出为 Markdown/JSON，换一个 Agent 接着聊。
-- **Agent 集成**：对于无法自定义 base URL 的 Agent，menshen 通过其原生 hook（`POST /__ingest`）捕获模型调用，而非代理转发。目前已支持 [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html)（`menshen -agy-hook`）与 [GitHub Copilot CLI](https://jiacai2050.github.io/menshen/docs/copilot.html)（`menshen -copilot-hook`）。
+- **密钥集中管理**：所有上游密钥统一保存在本地的 `config.toml` 中，不经过第三方云代理；客户端只需使用本地网关 token（也支持透传自身密钥）。
+- **自动路由与容灾**：通过 glob 模式将模型路由到带权重的主 provider 和冷备 provider，支持模型名改写，并在出错或遇到 `429` 限流时自动重试和发起对冲请求，在客户端感知到失败前完成切换。
+- **会话跨 Agent 同步**：自动将 Claude Code、Cursor 及各类 OpenAI/Anthropic SDK 的流量还原为完整会话时间线，涵盖每轮对话、工具调用、重试和上下文压缩；支持导出为 Markdown 或 JSON，方便切换到其他 Agent 继续对话。
+- **Agent 集成**：对于无法修改 API 地址的 Agent，menshen 通过原生 hook（`POST /__ingest`）捕获模型调用，而非代理转发。目前已支持 [Antigravity](https://jiacai2050.github.io/menshen/docs/antigravity.html)（`menshen -agy-hook`）与 [GitHub Copilot CLI](https://jiacai2050.github.io/menshen/docs/copilot.html)（`menshen -copilot-hook`）。
 
 | 总览与趋势 | 审计日志 |
 | :---: | :---: |
@@ -66,7 +71,7 @@ flowchart LR
 
 ```bash
 # macOS & Linux 一行安装（支持 --version、--prefix、--china）
-curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh
+curl -fsSL https://jiacai2050.github.io/menshen/install.sh | bash
 
 # 或通过 Go 安装（1.25+）
 go install github.com/jiacai2050/menshen@latest
@@ -79,7 +84,7 @@ mkdir -p ~/.config/menshen
 menshen -gen-config > ~/.config/menshen/config.toml
 ```
 
-编辑 `~/.config/menshen/config.toml` 填入你的 provider（只配置一个 provider 时，`[model_routes]` 可省略）：
+编辑 `~/.config/menshen/config.toml`，填入你的 provider 配置（仅配置单个 provider 时可省略 `[model_routes]`）：
 
 ```toml
 [providers.openai]
@@ -117,7 +122,7 @@ capabilities = ["anthropic-messages"]
 ]
 ```
 
-启动网关（API 代理在 `:8080`，Dashboard 在 `localhost:8081`）：
+启动网关（API 代理监听 `:8080`，Dashboard 运行在 `localhost:8081`）：
 
 ```bash
 menshen -config ~/.config/menshen/config.toml
@@ -125,7 +130,7 @@ menshen -config ~/.config/menshen/config.toml
 
 ### 3. 接入客户端
 
-把任何 OpenAI 或 Anthropic 客户端 / Agent 指向 `http://localhost:8080`：
+将任意 OpenAI 或 Anthropic 客户端 / Agent 的接口地址指向 `http://localhost:8080`：
 
 ```bash
 # OpenAI Chat Completions

@@ -7,13 +7,13 @@
 Download a pre-built binary from GitHub Releases:
 
 ```bash
-curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh
+curl -fsSL https://jiacai2050.github.io/menshen/install.sh | bash
 ```
 
 You can pass flags to pick a release version, target directory, or mirror:
 
 ```bash
-curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh -s -- --version v1.5.0 --prefix /usr/local/bin
+curl -fsSL https://jiacai2050.github.io/menshen/install.sh | bash -s -- --version v1.5.0 --prefix /usr/local/bin
 ```
 
 | Flag | Description | Default |

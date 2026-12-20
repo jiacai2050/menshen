@@ -663,6 +663,11 @@
         grid-row: 3;
       }
 
+      .flow-node.is-dashboard {
+        grid-column: 5;
+        grid-row: 3;
+      }
+
       .flow-node h3 {
         margin: 0;
         font-size: var(--text-body);
@@ -712,6 +717,11 @@
 
       .flow-edge.is-hook {
         grid-column: 2;
+        grid-row: 3;
+      }
+
+      .flow-edge.is-dash {
+        grid-column: 4;
         grid-row: 3;
       }
 
@@ -915,17 +925,20 @@
         .flow-node.is-provider,
         .flow-node.is-storage,
         .flow-node.is-hooks,
+        .flow-node.is-dashboard,
         .flow-edge.is-left,
         .flow-edge.is-right,
         .flow-edge.is-down,
-        .flow-edge.is-hook {
+        .flow-edge.is-hook,
+        .flow-edge.is-dash {
           grid-column: 1;
           grid-row: auto;
         }
 
         /* vertical flow on mobile: side arrows point down */
         .flow-edge.is-left .flow-edge-arrow,
-        .flow-edge.is-right .flow-edge-arrow {
+        .flow-edge.is-right .flow-edge-arrow,
+        .flow-edge.is-dash .flow-edge-arrow {
           transform: rotate(90deg);
         }
       }
@@ -1044,7 +1057,7 @@
           <div class="install-inline" aria-label="Install command" data-i18n-aria="install.aria">
             <div class="install-cmd">
               <span class="install-prompt" aria-hidden="true">$</span>
-              <code id="hero-install">curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh</code>
+              <code id="hero-install">curl -fsSL https://jiacai2050.github.io/menshen/install.sh | bash</code>
             </div>
             <button class="copy-btn" type="button" data-copy="#hero-install" data-i18n="copy">Copy</button>
           </div>
@@ -1124,6 +1137,14 @@
                 <h3 data-i18n="flow.storage.title">Local SQLite</h3>
                 <p data-i18n="flow.storage.body">Logs · sessions · cache</p>
               </div>
+              <div class="flow-edge is-dash" aria-hidden="true">
+                <span>:8081</span>
+                <span class="flow-edge-arrow">→</span>
+              </div>
+              <div class="flow-node is-dashboard">
+                <h3 data-i18n="flow.dashboard.title">Dashboard</h3>
+                <p data-i18n="flow.dashboard.body">Trends · logs · routes</p>
+              </div>
             </div>
           </div>
         </div>
@@ -1193,7 +1214,7 @@
                 </div>
                 <h3 class="step-title" data-i18n="step1.title">Install</h3>
               </div>
-              <pre class="step-code"><code id="cmd-1">curl -fsSL https://jiacai2050.github.io/menshen/install.sh | sh</code></pre>
+              <pre class="step-code"><code id="cmd-1">curl -fsSL https://jiacai2050.github.io/menshen/install.sh | bash</code></pre>
               <p class="step-note" data-i18n-html="step1.note">Or build from source by cloning the repository and running <code>make build</code>.</p>
             </li>
 
@@ -1303,6 +1324,8 @@
             "flow.audit": "audit + cache",
             "flow.storage.title": "Local SQLite",
             "flow.storage.body": "Logs · sessions · cache",
+            "flow.dashboard.title": "Dashboard",
+            "flow.dashboard.body": "Trends · logs · routes",
             "dash.title": "Know Every Request. Keep Every Secret.",
             "dash.note": "The embedded dashboard turns local SQLite logs into clear views of traffic, models, cache hit rates, and token usage. No account, no telemetry, no CDN calls.",
             "dash.meta": "Usage trends · Audit logs · Agent sessions · Route tester · Offline-ready",
@@ -1343,7 +1366,7 @@
           },
           zh: {
             "meta.title": "menshen (门神) | 你的 AI 流量，尽在掌控",
-            "meta.description": "menshen 是一个单 Go 二进制的本地优先 AI 网关：Key 集中管理、自动路由容灾、Agent 会话导出后跨工具延续。",
+            "meta.description": "menshen 是运行在本地的 AI 网关，单二进制开箱即用：统一管理密钥、按权重路由并自动容灾、跨 Agent 同步与导出会话。",
             "nav.aria": "主导航",
             "nav.features": "功能",
             "nav.arch": "架构",
@@ -1352,21 +1375,21 @@
             "nav.docs": "文档",
             "hero.title1": "你的 AI 流量，",
             "hero.title2": "尽在掌控。",
-            "hero.summary": "一个 Go 二进制实现的本地优先 AI 网关。",
+            "hero.summary": "运行在本地的 AI 网关，单二进制开箱即用。",
             "hero.cta": "立即开始",
             "install.aria": "安装命令",
             "copy": "复制",
             "copy.done": "已复制",
             "features.title": "核心功能",
-            "features.note": "密钥、路由、会话，都在一个本地 Go 二进制里。",
+            "features.note": "密钥、路由与会话，全部收拢在单个本地二进制中。",
             "features.keys.title": "统一密钥管理",
-            "features.keys.body": "所有 provider 凭证只存放在本地一份 TOML 配置里。客户端只会看到你的本地网关 token，任何数据都不离开本机。",
-            "features.routing.title": "带权重容灾的模型路由",
-            "features.routing.body": "glob 模式把每个模型发往带权重的主 provider 和冷备。错误和 429 在客户端察觉之前就完成重试或对冲。",
-            "features.sessions.title": "多 Agent 会话同步",
-            "features.sessions.body": "从 Claude Code、Cursor 或任何 SDK 的流量中重建完整对话。导出为 Markdown 或 JSON，换一个 Agent 接着聊。",
+            "features.keys.body": "所有 provider 凭证统一保存在本地的 TOML 配置文件中，客户端只需使用本地网关 token，密钥与数据均不出本机。",
+            "features.routing.title": "权重路由与自动容灾",
+            "features.routing.body": "通过 glob 模式将模型分发到带权重的主 provider 和冷备；出错或触发 429 限流时自动重试或发起对冲请求，在客户端感知前完成切换。",
+            "features.sessions.title": "跨 Agent 会话同步",
+            "features.sessions.body": "自动将 Claude Code、Cursor 及各类 SDK 的流量还原为完整对话，支持导出为 Markdown 或 JSON，方便切换到其他 Agent 继续。",
             "arch.title": "工作原理",
-            "arch.body": "客户端继续使用熟悉的 OpenAI 或 Anthropic API。menshen 负责 provider 凭证、模型改写、权重路由、重试、日志和响应复用；对于无法改 base URL 的 Antigravity、GitHub Copilot CLI，则通过原生 hook 上报至 POST /__ingest——控制面始终留在你的机器上。",
+            "arch.body": "客户端继续调用熟悉的 OpenAI 或 Anthropic API，menshen 负责处理 provider 凭证、模型改写、权重路由、重试、日志和响应复用；对于无法修改 API 地址的 Antigravity 和 GitHub Copilot CLI，则通过原生 hook 上报至 POST /__ingest，整个控制面始终运行在本机。",
             "flow.aria": "请求流程图",
             "flow.client.title": "你的客户端",
             "flow.client.body": "SDK · curl · CLI Agent",
@@ -1379,8 +1402,10 @@
             "flow.audit": "审计 + 缓存",
             "flow.storage.title": "本地 SQLite",
             "flow.storage.body": "日志 · 会话 · 缓存",
+            "flow.dashboard.title": "仪表盘",
+            "flow.dashboard.body": "趋势 · 日志 · 路由测试",
             "dash.title": "看清每个请求，守住每个秘密。",
-            "dash.note": "内嵌仪表盘把本地 SQLite 日志变成流量、模型、缓存命中率和 token 用量的清晰视图。无需账号，无遥测，无 CDN 请求。",
+            "dash.note": "内嵌仪表盘将本地 SQLite 日志整理为流量、模型分布、缓存命中率与 token 用量的直观视图。无需账号、无遥测、无外部 CDN 请求。",
             "dash.meta": "用量趋势 · 审计日志 · Agent 会话 · 路由测试器 · 离线可用",
             "dash.aria": "仪表盘截图",
             "tab.overview": "总览",
@@ -1390,13 +1415,13 @@
             "caption.overview": "总览与模型分布",
             "caption.logs": "审计日志与 token 用量",
             "caption.sessions": "Agent 会话时间线",
-            "caption.routes": "路由测试器演练",
+            "caption.routes": "路由规则模拟测试",
             "alt.overview": "menshen 仪表盘：总请求数、缓存命中率、每日用量趋势与模型分布",
             "alt.logs": "menshen 审计日志：时间戳、模型、HTTP 状态、请求/响应预览与 token 数",
             "alt.sessions": "menshen 会话工作区：Coding Agent 对话时间线，含工具调用与导出操作",
-            "alt.routes": "menshen 路由测试器：对模型名演练路由规则，展示主备目标",
+            "alt.routes": "menshen 路由测试器：模拟测试模型名对应的路由规则，展示主备目标",
             "qs.title": "四步跑起来",
-            "qs.note": "密钥放在本地 TOML 文件里，把任何 OpenAI 或 Anthropic SDK 指向 localhost。",
+            "qs.note": "把密钥写进本地 TOML 配置文件，再将任意 OpenAI 或 Anthropic SDK 指向 localhost 即可。",
             "step1.num": "第 1 步",
             "step1.title": "安装",
             "step1.note": "也可以克隆仓库后运行 <code>make build</code> 从源码构建。",
@@ -1405,12 +1430,12 @@
             "step2.note": "填入上游 provider 的 API 密钥，以及可选的模型路由。",
             "step3.num": "第 3 步",
             "step3.title": "启动",
-            "step3.note": "API 代理运行在 :8080，内嵌仪表盘在 localhost:8081。",
+            "step3.note": "API 代理监听 :8080，内嵌仪表盘运行在 localhost:8081。",
             "step4.num": "第 4 步",
             "step4.title": "接入",
-            "step4.note": "把任何 OpenAI 或 Anthropic 兼容的 SDK、CLI 或编辑器插件指向代理。",
-            "qs.footer.note": "需要完整 TOML 选项、模型路由规则或后台服务部署？",
-            "qs.footer.cta": "更多见文档",
+            "step4.note": "将任意兼容 OpenAI 或 Anthropic 的 SDK、CLI 或编辑器插件指向本地代理。",
+            "qs.footer.note": "想了解完整的 TOML 配置项、模型路由规则或后台服务部署？",
+            "qs.footer.cta": "查看完整文档",
             "footer.built": "Go 构建 · SQLite 驱动",
             "footer.docs": "文档",
             "footer.github": "GitHub 开源",
