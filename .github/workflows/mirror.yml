@@ -29,6 +29,14 @@ jobs:
           https://git:${{ secrets.SOURCECRAFT_TOKEN }}@git.sourcecraft.dev/${{ github.repository }}.git \
           "refs/remotes/origin/*:refs/heads/*"
 
+      - name: Gitlab
+        if: always()
+        run: |
+          # https://gitlab.com/jiacai2050/menshen
+          git push --tags --force \
+          https://gitlab-ci-token:${{ secrets.GITLAB_TOKEN }}@gitlab.com/${{ github.repository }}.git \
+          "refs/remotes/origin/*:refs/heads/*"
+
       - name: atomgit
         if: always()
         run: |
