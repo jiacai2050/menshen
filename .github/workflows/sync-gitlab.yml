@@ -1,0 +1,58 @@
+name: Sync to GitLab
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to sync (e.g. v1.2.0)'
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to sync (e.g. v1.2.0)'
+        type: string
+        required: true
+
+jobs:
+  gitlab:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync release to GitLab
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_PROJECT: jiacai2050%2Fmenshen
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "${RUNNER_TEMP}/gh-release.json"
+
+          payload=$(jq -n --arg tag "${TAG}" --slurpfile rel "${RUNNER_TEMP}/gh-release.json" '
+            $rel[0] as $r |
+            {
+              tag_name: $tag,
+              name: ($r.name // $tag),
+              description: $r.body,
+              assets: {
+                links: [
+                  $r.assets[] | {
+                    name: .name,
+                    url: .browser_download_url,
+                    link_type: (if .name == "checksums.txt" then "other" else "package" end)
+                  }
+                ]
+              }
+            }')
+
+          # GitLab needs a ref to create the tag when the mirror job has not pushed it yet.
+          if ! curl -fsS -o /dev/null --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            "https://gitlab.com/api/v4/projects/${GITLAB_PROJECT}/repository/tags/${TAG}"; then
+            sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)
+            payload=$(jq --arg ref "${sha}" '. + {ref: $ref}' <<<"${payload}")
+          fi
+
+          curl -fsS --request POST \
+            --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "${payload}" \
+            "https://gitlab.com/api/v4/projects/${GITLAB_PROJECT}/releases" \
+            | jq '{tag_name: .tag_name, name: .name, links: (.assets.links | length)}'

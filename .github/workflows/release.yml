@@ -56,3 +56,10 @@ jobs:
           owner: ${{ github.repository_owner }}
           repo: ${{ github.event.repository.name }}
           atomgit_token: ${{ secrets.ATOMGIT_TOKEN }}
+
+  gitlab:
+    needs: goreleaser
+    uses: ./.github/workflows/sync-gitlab.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
