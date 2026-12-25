@@ -4,10 +4,9 @@ After=network.target
 
 [Service]
 Type=simple
-User=YOUR_USER
-WorkingDirectory=/tmp
-ExecStart=/home/YOUR_USER/.local/bin/menshen -config /home/YOUR_USER/.config/menshen/config.toml
+WorkingDirectory=%h
+ExecStart=%h/.local/bin/menshen -config %h/.config/menshen/config.toml
 Restart=on-failure
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

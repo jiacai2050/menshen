@@ -27,28 +27,27 @@ launchctl unload ~/Library/LaunchAgents/net.liujiacai.menshen.plist
 
 ## 2. Linux (`systemd`)
 
-Save the following unit file to `/etc/systemd/system/menshen.service` and replace `YOUR_USER` with your system username:
+Save the following unit file to `~/.config/systemd/user/menshen.service`:
 
 ```ini
 {{#include ./configs/menshen.service}}
 ```
 
-Then enable and manage the service with `systemctl`:
+Then enable and manage it as a user service (no root needed). It starts automatically when you log in:
 
 ```bash
-# Customize User, ExecStart, WorkingDirectory, or EnvironmentFile if needed
-sudo systemctl edit --full menshen
-
-# Enable at boot and start immediately
-sudo systemctl enable --now menshen
+systemctl --user daemon-reload
+systemctl --user enable --now menshen
 
 # Restart after editing config.toml
-sudo systemctl restart menshen
+systemctl --user restart menshen
 
 # Check status and follow logs
-systemctl status menshen
-journalctl -u menshen -f
+systemctl --user status menshen
+journalctl --user -u menshen -f
 ```
+
+To keep it running after logout, enable lingering once with `loginctl enable-linger $USER`.
 
 ## 3. Security and storage
 
