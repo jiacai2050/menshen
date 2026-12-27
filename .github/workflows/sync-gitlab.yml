@@ -1,0 +1,30 @@
+name: Sync to GitLab
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to sync (e.g. v1.2.0)'
+        required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to sync (e.g. v1.2.0)'
+        type: string
+        required: true
+
+jobs:
+  gitlab:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Sync release to GitLab
+        uses: jiacai2050/sync-release@v1
+        with:
+          tag: ${{ inputs.tag }}
+          gitlab-token: ${{ secrets.GITLAB_TOKEN }}
+          gitlab-project: ${{ github.repository }}
