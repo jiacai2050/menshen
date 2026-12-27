@@ -6,6 +6,12 @@ on:
       tag:
         description: 'Release tag to sync (e.g. v1.2.0)'
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to sync (e.g. v1.2.0)'
+        type: string
+        required: true
 
 jobs:
   atomgit:
@@ -17,9 +23,8 @@ jobs:
           fetch-depth: 0
 
       - name: Sync release to atomgit
-        uses: jiacai2050/atomgit-action@v1
+        uses: jiacai2050/sync-release@v1
         with:
           tag: ${{ inputs.tag }}
-          owner: ${{ github.repository_owner }}
-          repo: ${{ github.event.repository.name }}
           atomgit_token: ${{ secrets.ATOMGIT_TOKEN }}
+          atomgit_project: ${{ github.repository }}
