@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.7.1 (2026-12-27)
+
+### Added
+
+- **Dashboard keyboard navigation**: Added Vim-style shortcuts on Logs and Sessions (`j`/`k` focus, `Enter` open, `o` toggle, `c` collapse, `G`/`gg` jump, `1`/`2` tabs, `J`/`K` switch, `/` search, `Esc` close, `?` help modal), along with improved header wrapping and step role labels.
+
+### Fixed
+
+- **Copilot CLI hook capture**: Grouped subagent hooks under the parent session by parsing `session.start` `sessionId` from the transcript (with safe fallback to stdin session ID), preventing duplicate or fragmented session capture.
+
 ## v1.7.0 (2026-12-19)
 
 ### Added
