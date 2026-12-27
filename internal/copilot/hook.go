@@ -1,6 +1,7 @@
 package copilot
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -68,6 +69,22 @@ func saveCursor(sessionID, lastEventID string) error {
 	})
 }
 
+func transcriptSessionID(events []Event, fallback string) string {
+	for _, event := range events {
+		if event.Type != "session.start" {
+			continue
+		}
+		var start struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(event.Data, &start) != nil {
+			return fallback
+		}
+		return cmp.Or(start.SessionID, fallback)
+	}
+	return fallback
+}
+
 // RunCopilotHook is the GitHub Copilot CLI hook entrypoint (agentStop /
 // subagentStop / preCompact). Fail-open: always prints {} and never blocks.
 func RunCopilotHook(endpoint, token string) {
@@ -95,6 +112,10 @@ func RunCopilotHook(endpoint, token string) {
 		return
 	}
 	events := ParseEvents(data)
+	sessionID = transcriptSessionID(events, sessionID)
+	if !hookutil.SafeID(sessionID) {
+		return
+	}
 	start := loadCursor(sessionID)
 	last := start
 	defer func() {

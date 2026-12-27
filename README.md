@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jiacai2050/menshen/actions/workflows/ci.yml/badge.svg)](https://github.com/jiacai2050/menshen/actions/workflows/ci.yml)
 [![Atomgit](https://atomgit.com/jiacai2050/menshen/star/badge.svg)](https://atomgit.com/jiacai2050/menshen)
+[![GitLab Stars](https://img.shields.io/gitlab/stars/jiacai2050%2Fmenshen?style=flat&label=GitLab%20stars&logo=gitlab)](https://gitlab.com/jiacai2050/menshen)
 [![Release](https://img.shields.io/github/v/release/jiacai2050/menshen)](https://github.com/jiacai2050/menshen/releases)
 [![License](https://img.shields.io/github/license/jiacai2050/menshen)](LICENSE)
 

@@ -26,7 +26,7 @@ Copilot CLI 每轮结束（agentStop / subagentStop / preCompact）
 | 粒度 | 每个 `session.usage_record` = 一条 exchange/turn | 按用户轮次聚合（不符 menshen 每请求模型，弃） |
 | 关联键 | `usage.accounting.usageId` === `assistant.message.data.apiCallId` | 样本实测 **38/38** 精确匹配；多条 `assistant.message` 共享同一个 `apiCallId` 时合并 |
 | 幂等 ID | **`copilot-<usage_record.id>`**（事件自身 UUID） | **`accounting.sequence` 在 subagent 中会重置回 1**，不能直接用 `<sessionId>-<sequence>` |
-| session 分组 | 显式 `session_id = sessionId`（来自 hook stdin） | 靠哈希链匹配（脆弱，弃） |
+| session 分组 | 显式 `session_id = session.start.data.sessionId`，缺少或无法解析时回退到 hook stdin | 靠哈希链匹配（脆弱，弃） |
 | body 格式 | 重建 OpenAI `chat.completion` 风格（兼容现有 UI / session 索引） | 存原始事件 JSON（UI 不友好） |
 | capture 形态 | **集成进 menshen 主体，`-copilot-hook` 启动** | 独立二进制（多一个分发，弃） |
 | 状态记录 | 本地 JSON 文件（`~/.gemini/` 外另放 `~/.copilot/menshen-capture/` 或统一 `~/.menshen/capture/copilot/`） | 服务端光标查询（多端点，弃） |
@@ -108,7 +108,7 @@ duration_ms       = usage.duration   // 真实毫秒延迟，可直接用于 P50
 ```text
 id          = "copilot-" + usageRecordEvent.id
 source      = "copilot"
-session_id  = hook.sessionId (or hook.session_id)
+session_id  = session.start.data.sessionId（缺少或无法解析时为 hook.sessionId 或 hook.session_id）
 model       = usage.model
 provider    = "copilot"
 path        = "/copilot/events"
@@ -165,6 +165,7 @@ internal/copilot/
 
 - Copilot 的 `events.jsonl` 是只追加（append-only）的 JSONL，每条事件都有唯一 `id`（UUID）。
 - Cursor 文件记录 `last_event_id`（或 `last_line` 行号 / 已处理的最后一条 `session.usage_record` 事件 ID），每次只扫描并发送新增的 `session.usage_record`。
+- 父会话和子代理 hook 对同一 transcript 使用主 session ID 归组并共用 cursor；并发 hook 可能重复发送，但 DB 幂等去重。
 - 失败时按原子写落盘到 spool 目录，下次 hook 重试；损坏 JSON 或不可重试的 `4xx`（`400`/`404`/`405`/`413`/`422`）直接丢弃，`401`/`403`/5xx/网络错误保留并中止本轮重试。
 - DB 侧 `INSERT OR IGNORE` 保证即使 cursor 丢失或并发重放也不会产生重复记录。
 
